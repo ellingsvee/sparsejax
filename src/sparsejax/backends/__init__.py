@@ -8,7 +8,9 @@ from typing import Literal, cast
 
 from ._common import BackendModule, BackendUnavailableError
 
-BackendName = Literal["scipy", "cholmod", "cholmod_takahashi", "cudss", "cudss_ffi"]
+BackendName = Literal[
+    "scipy", "cholmod", "cholmod_takahashi", "stiles", "cudss", "cudss_ffi"
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,6 +40,12 @@ _BACKENDS = (
         "cholmod_backend",
         ("sksparse.cholmod", "sparsejax.rust_backend"),
         "Install sparsejax with the cholmod and rust extras.",
+    ),
+    BackendInfo(
+        "stiles",
+        "stiles_backend",
+        ("sTiles",),
+        "Install sparsejax with the stiles extra.",
     ),
     BackendInfo(
         "cudss",
@@ -115,11 +123,13 @@ def select_backend(device_kind: str, *, spd: bool = False) -> BackendName:
     candidates: tuple[BackendName, ...]
     if device_kind == "gpu":
         cpu_fallbacks: tuple[BackendName, ...] = (
-            ("cholmod_takahashi", "cholmod", "scipy") if spd else ("scipy",)
+            ("cholmod_takahashi", "cholmod", "stiles", "scipy")
+            if spd
+            else ("scipy",)
         )
         candidates = ("cudss_ffi", "cudss", *cpu_fallbacks)
     elif spd:
-        candidates = ("cholmod_takahashi", "cholmod", "scipy")
+        candidates = ("cholmod_takahashi", "cholmod", "stiles", "scipy")
     else:
         candidates = ("scipy",)
 

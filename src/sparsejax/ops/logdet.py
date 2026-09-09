@@ -30,6 +30,10 @@ def _dispatch_logdet_vjp_data(
         from sparsejax.backends import cholmod_backend
 
         return cholmod_backend.selected_inverse_entries_takahashi(data, indices, shape)
+    if backend_name == "stiles":
+        from sparsejax.backends import stiles_backend
+
+        return stiles_backend.selected_inverse_entries(data, indices, shape)
 
     # TODO: There is still some redundant work here when A has multiple entries in the same column.
     # The ideal solution is still to use a GPU-version of the selected inversion algorithm.

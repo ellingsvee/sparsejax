@@ -105,6 +105,32 @@ def test_cholesky_factor_reuse(backend):
     )
 
 
+@pytest.mark.skipif(
+    not backends.is_available("stiles"), reason="stiles backend unavailable"
+)
+def test_stiles_reuses_symbolic_factorization_for_new_values():
+    from sparsejax.backends import stiles_backend
+
+    A_dense = _make_spd(7, seed=15)
+    A = _dense_to_sparse(A_dense, _device_for("stiles"))
+    b = jnp.arange(1.0, 8.0)
+    x1 = np.asarray(cholesky_solve(A, b, backend="stiles"))
+    entry = stiles_backend._CACHE
+    assert entry is not None
+    solver = entry.solver
+
+    A2 = A.structure.with_data(A.data * 1.5)
+    x2 = cholesky_solve(A2, b, backend="stiles")
+
+    entry = stiles_backend._CACHE
+    assert entry is not None
+    assert entry.solver is solver
+    np.testing.assert_allclose(x1, np.linalg.solve(A_dense, np.asarray(b)))
+    np.testing.assert_allclose(
+        np.asarray(x2), np.linalg.solve(1.5 * A_dense, np.asarray(b))
+    )
+
+
 @pytest.mark.parametrize("backend", AVAILABLE_SPD_BACKENDS)
 class TestCholeskySolveAndLogdet:
     def test_forward(self, backend):

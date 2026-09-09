@@ -103,13 +103,20 @@ def _cholesky_solve_and_logdet_bwd(indices, shape, backend_name, residuals, g):
     row_arr = np.asarray(row_idx, dtype=np.int64)
     col_arr = np.asarray(col_idx, dtype=np.int64)
 
-    if backend_name == "cholmod_takahashi":
-        from sparsejax.backends import cholmod_backend
-
+    if backend_name in ("cholmod_takahashi", "stiles"):
         lam = _dispatch_chol_solve(backend_name, data, indices, shape, gx)
-        logdet_inv_data = cholmod_backend.selected_inverse_entries_takahashi(
-            data, indices, shape
-        )
+        if backend_name == "cholmod_takahashi":
+            from sparsejax.backends import cholmod_backend
+
+            logdet_inv_data = cholmod_backend.selected_inverse_entries_takahashi(
+                data, indices, shape
+            )
+        else:
+            from sparsejax.backends import stiles_backend
+
+            logdet_inv_data = stiles_backend.selected_inverse_entries(
+                data, indices, shape
+            )
     else:
         n = shape[0]
         unique_cols, inv_idx = np.unique(col_arr, return_inverse=True)

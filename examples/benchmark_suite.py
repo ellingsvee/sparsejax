@@ -3,6 +3,7 @@ from __future__ import annotations
 from functools import partial
 
 import argparse
+import itertools
 import statistics
 import time
 from dataclasses import dataclass, field
@@ -325,8 +326,8 @@ def summarize(times: list[float]) -> dict:
     }
 
 
-CPU_BACKENDS_SOLVE = ["scipy", "cholmod"]
-CPU_BACKENDS_LOGDET_GRAD = ["cholmod", "cholmod_takahashi"]
+CPU_BACKENDS_SOLVE = ["scipy", "cholmod", "stiles"]
+CPU_BACKENDS_LOGDET_GRAD = ["cholmod", "cholmod_takahashi", "stiles"]
 GPU_BACKENDS_SOLVE = ["cudss_ffi", "cudss"]
 
 
@@ -494,9 +495,9 @@ def bench_spsolve(
                 )
                 continue
 
-            spsolve_jit = jax.jit(spsolve, static_argnames=["backend"])
+            spsolve_jit = jax.jit(spsolve, static_argnames=["backend", "spd"])
             times, status, note = time_fn(
-                lambda bk=bk: spsolve_jit(A, b, backend=bk),
+                lambda bk=bk: spsolve_jit(A, b, backend=bk, spd=True),
                 warmup=warmup,
                 repeats=repeats,
             )
@@ -683,9 +684,12 @@ def bench_cholesky_factor(
                 )
                 continue
 
-            # factor cost (single invocation, median of `repeats`)
+            factor_inputs = itertools.cycle(
+                A.structure.with_data(A.data * scale)
+                for scale in np.linspace(1.0, 1.1, warmup + max(repeats // 2, 3) + 1)
+            )
             factor_times, f_status, f_note = time_fn(
-                lambda bk=bk: cholesky_factor(A, backend=bk),
+                lambda bk=bk: cholesky_factor(next(factor_inputs), backend=bk),
                 warmup=1,
                 repeats=max(repeats // 2, 3),
             )

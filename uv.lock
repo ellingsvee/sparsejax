@@ -891,7 +891,6 @@ dependencies = [
     { name = "numpy" },
     { name = "ruff" },
     { name = "scipy" },
-    { name = "stiles" },
     { name = "ty" },
 ]
 
@@ -915,6 +914,9 @@ dev = [
 rust = [
     { name = "maturin" },
 ]
+stiles = [
+    { name = "stiles" },
+]
 
 [package.metadata]
 requires-dist = [
@@ -931,10 +933,10 @@ requires-dist = [
     { name = "ruff", specifier = ">=0.15.12" },
     { name = "scikit-sparse", marker = "extra == 'cholmod'" },
     { name = "scipy" },
-    { name = "stiles", specifier = ">=2026.9.4" },
+    { name = "stiles", marker = "extra == 'stiles'", specifier = ">=2026.9.4" },
     { name = "ty", specifier = ">=0.0.32" },
 ]
-provides-extras = ["cholmod", "cuda", "dev", "bench", "rust"]
+provides-extras = ["cholmod", "cuda", "dev", "bench", "rust", "stiles"]
 
 [[package]]
 name = "stiles"

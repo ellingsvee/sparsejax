@@ -6,6 +6,7 @@ import jax
 import numpy as np
 
 from sparsejax import backends
+from sparsejax.backends._common import require_method
 from sparsejax.sparse import SparseMatrix
 from sparsejax.utils import _resolve_backend, _validate_rhs, _validate_square
 
@@ -74,4 +75,11 @@ def spsolve(
     _validate_square(A, "spsolve")
     _validate_rhs(A, b, "spsolve", transpose=transpose)
     backend_name = _resolve_backend(A, backend, spd=spd)
+    if backend_name == "stiles":
+        if not spd:
+            raise ValueError("stiles backend requires spsolve(..., spd=True)")
+        require_method(method, ("lu",), "stiles")
+        from .cholesky import cholesky_solve
+
+        return cholesky_solve(A, b, backend=backend_name)
     return _spsolve_impl(A.data, b, A.indices, A.shape, backend_name, method, transpose)

@@ -12,6 +12,7 @@ from sparsejax.backends import (
     cudss_backend,
     cudss_ffi_backend,
     scipy_backend,
+    stiles_backend,
 )
 from sparsejax.backends._common import (
     BackendExecutionError,
@@ -27,13 +28,21 @@ def test_backend_modules_implement_common_contract():
         cholmod_backend,
         cudss_backend,
         cudss_ffi_backend,
+        stiles_backend,
     )
 
     assert all(isinstance(module, BackendModule) for module in modules)
 
 
 @pytest.mark.parametrize(
-    "module", (scipy_backend, cholmod_backend, cudss_backend, cudss_ffi_backend)
+    "module",
+    (
+        scipy_backend,
+        cholmod_backend,
+        cudss_backend,
+        cudss_ffi_backend,
+        stiles_backend,
+    ),
 )
 def test_backends_reject_unsupported_solve_methods(module):
     data = jnp.asarray([1.0])

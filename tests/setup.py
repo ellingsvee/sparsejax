@@ -19,7 +19,7 @@ from sparsejax.backends import BackendName
 ATOL = 1e-9
 
 ALL_SOLVE_BACKENDS = ["scipy", "cholmod", "cudss_ffi", "cudss"]
-ALL_SPD_BACKENDS = ["cholmod", "cudss_ffi", "cudss"]
+ALL_SPD_BACKENDS = ["cholmod", "stiles", "cudss_ffi", "cudss"]
 
 
 def _device_for(backend: str):

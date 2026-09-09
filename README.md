@@ -6,6 +6,7 @@ For CPU
 
 - `cholmod`: Compute Cholesky factorization using CHOLMOD (through `scikit-sparse`). This can be used to solve liner systems and compute log-determinants.
 - `cholmod_takahashi`: Uses CHOLMOD for factorization and a Rust implementation of the Takahashi selected-inverse recurrence for log-det gradients. This is preferred automatically for SPD CPU matrices when the Rust extension is available.
+- `stiles`: Uses optional sTiles for SPD Cholesky solves and log-determinants. Install it with `uv sync --extra stiles`. Its symbolic analysis is cached across operations and its selected inverse is used for log-det gradients. Generic `spsolve` requires `spd=True` with this backend.
 - `scipy.sparse`: Installed by default.
 
 For GPU
@@ -16,7 +17,7 @@ For GPU
 
 ```bash
 uv sync --all-extras
-# Or f.ex. alternatively --extra cuda --extra cholmod
+# Or f.ex. alternatively --extra cuda, --extra cholmod, or --extra stiles
 uv build
 ```
 

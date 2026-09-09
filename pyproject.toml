@@ -12,7 +12,6 @@ dependencies = [
     "numpy",
     "ruff>=0.15.12",
     "scipy",
-    "stiles>=2026.9.4",
     "ty>=0.0.32",
 ]
 
@@ -27,6 +26,7 @@ cuda = [
 dev = ["pytest>=8", "rich"]
 bench = ["rich"]
 rust = ["maturin>=1.13,<2.0"]
+stiles = ["stiles>=2026.9.4"]
 
 
 [build-system]

@@ -10,6 +10,7 @@ import pytest
 
 from sparsejax import (
     SparseMatrix,
+    backends,
     spsolve,
 )
 
@@ -83,3 +84,23 @@ class TestSpsolve:
         np.testing.assert_allclose(
             np.asarray(g_sparse[1]), np.asarray(g_dense[1]), atol=ATOL
         )
+
+
+@pytest.mark.skipif(
+    not backends.is_available("stiles"), reason="stiles backend unavailable"
+)
+def test_stiles_spsolve_requires_spd():
+    A_dense = _make_spd(4)
+    A = _dense_to_sparse(A_dense, _device_for("stiles"))
+    b = jnp.ones(4)
+
+    with pytest.raises(ValueError, match="spd=True"):
+        spsolve(A, b, backend="stiles")
+    with pytest.raises(ValueError, match="does not support method 'cg'"):
+        spsolve(A, b, backend="stiles", spd=True, method="cg")
+
+    np.testing.assert_allclose(
+        np.asarray(spsolve(A, b, backend="stiles", spd=True)),
+        np.linalg.solve(A_dense, np.asarray(b)),
+        atol=ATOL,
+    )
