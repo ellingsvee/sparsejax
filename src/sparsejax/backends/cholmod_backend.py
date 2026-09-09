@@ -1,28 +1,50 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import weakref
-from dataclasses import dataclass
-from typing import Callable
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 
+from ._common import (
+    BackendUnavailableError,
+    CallbackResult,
+    require_method,
+)
 
-@dataclass(frozen=True)
+
+@dataclass(frozen=True, slots=True)
 class _CholmodApi:
     name: str
     factorize: Callable
 
 
-_CHOLMOD_API: _CholmodApi | None = None
+@dataclass(frozen=True, slots=True)
+class _CachedFactor:
+    api: _CholmodApi
+    factor: object
+    shape: tuple[int, int]
+    indices_ref: weakref.ReferenceType | None
+    data_digest: bytes
+
+
+@dataclass(slots=True)
+class _CholmodState:
+    api: _CholmodApi | None = None
+    factors: dict[int, _CachedFactor] = field(default_factory=dict)
+
+
+_STATE = _CholmodState()
+_LOGGER = logging.getLogger(__name__)
 
 
 def _require_cholmod():
-    global _CHOLMOD_API
-    if _CHOLMOD_API is not None:
-        return _CHOLMOD_API
+    if _STATE.api is not None:
+        return _STATE.api
 
     try:
         from sksparse.cholmod import cho_factor as _cho_factor  # type: ignore
@@ -30,14 +52,14 @@ def _require_cholmod():
         try:
             from sksparse.cholmod import cholesky as _cholesky  # type: ignore
         except ImportError as legacy_api_error:
-            raise RuntimeError(
+            raise BackendUnavailableError(
                 "cholmod backend requires scikit-sparse. "
                 "Install with `uv pip install scikit-sparse`."
             ) from legacy_api_error
-        _CHOLMOD_API = _CholmodApi("legacy", _cholesky)
+        _STATE.api = _CholmodApi("legacy", _cholesky)
     else:
-        _CHOLMOD_API = _CholmodApi("new", _cho_factor)
-    return _CHOLMOD_API
+        _STATE.api = _CholmodApi("new", _cho_factor)
+    return _STATE.api
 
 
 def _refactorize(api: _CholmodApi, factor, A):
@@ -85,8 +107,6 @@ def _coo_from_upper(api: _CholmodApi, data, row, col, upper, shape):
 
 
 def _factorize_with_fallback(api: _CholmodApi, make_A):
-    global _CHOLMOD_API
-
     A = make_A(api)
     try:
         return api.factorize(A), api
@@ -98,37 +118,18 @@ def _factorize_with_fallback(api: _CholmodApi, make_A):
         except ImportError:
             raise e
         fallback_api = _CholmodApi("legacy", _cholesky)
-        _CHOLMOD_API = fallback_api
+        _STATE.api = fallback_api
+        _LOGGER.info("falling back to the legacy scikit-sparse CHOLMOD API")
         return fallback_api.factorize(make_A(fallback_api)), fallback_api
     except ImportError as e:  # pragma: no cover - env-dependent
-        raise RuntimeError(
+        raise BackendUnavailableError(
             "cholmod backend requires scikit-sparse. "
             "Install with `uv pip install scikit-sparse`."
         ) from e
 
 
-class _CachedFactor:
-    __slots__ = ("api", "factor", "shape", "indices_ref", "data_digest")
-
-    def __init__(self, api, factor, shape, indices_ref, data_digest):
-        self.api = api
-        self.factor = factor
-        self.shape = shape
-        # Weak ref to the indices ndarray; strong ref would pin it for
-        # the process lifetime and defeat weakref-finalize cleanup.
-        self.indices_ref = indices_ref
-        self.data_digest = data_digest
-
-
-# Map id(indices) -> _CachedFactor. Strong-ref dict (a previous
-# WeakValueDictionary design dropped entries instantly because nothing
-# else held a strong reference, silently invalidating the cache on every
-# call). Lifetime is tied to the indices array via weakref.finalize.
-_FACTOR_CACHE: dict[int, _CachedFactor] = {}
-
-
 def _on_indices_collected(key: int) -> None:
-    _FACTOR_CACHE.pop(key, None)
+    _STATE.factors.pop(key, None)
 
 
 def _numeric_digest(data: np.ndarray) -> bytes:
@@ -136,7 +137,7 @@ def _numeric_digest(data: np.ndarray) -> bytes:
     h = hashlib.blake2b(digest_size=16)
     h.update(arr.dtype.str.encode())
     h.update(np.asarray(arr.shape, dtype=np.int64).tobytes())
-    h.update(arr.view(np.uint8))
+    h.update(arr.view(np.uint8).tobytes())
     return h.digest()
 
 
@@ -146,7 +147,7 @@ def _get_or_build_factor_entry(data_np: np.ndarray, indices: np.ndarray, shape):
     api = _require_cholmod()
 
     key = id(indices)
-    entry = _FACTOR_CACHE.get(key)
+    entry = _STATE.factors.get(key)
     # Reject stale entries from id reuse: if the cached weakref no longer
     # resolves to `indices`, treat as a miss. `indices_ref is None` means
     # the original wasn't weakref-able; we can't verify identity in that
@@ -154,7 +155,7 @@ def _get_or_build_factor_entry(data_np: np.ndarray, indices: np.ndarray, shape):
     if entry is not None and entry.indices_ref is not None:
         cached = entry.indices_ref()
         if cached is not indices:
-            _FACTOR_CACHE.pop(key, None)
+            _STATE.factors.pop(key, None)
             entry = None
     # CHOLMOD's default factorization uses only the upper triangle. Build that
     # view directly so full symmetric inputs do not pay to materialize a second
@@ -190,7 +191,7 @@ def _get_or_build_factor_entry(data_np: np.ndarray, indices: np.ndarray, shape):
         except TypeError:
             indices_ref = None
         entry = _CachedFactor(api, factor, shape, indices_ref, data_digest)
-        _FACTOR_CACHE[key] = entry
+        _STATE.factors[key] = entry
         try:
             weakref.finalize(indices, _on_indices_collected, key)
         except TypeError:
@@ -199,7 +200,8 @@ def _get_or_build_factor_entry(data_np: np.ndarray, indices: np.ndarray, shape):
     else:
         # numerical refactorization on the cached symbolic ordering
         _refactorize(entry.api, entry.factor, make_A(entry.api))
-        entry.data_digest = data_digest
+        entry = replace(entry, data_digest=data_digest)
+        _STATE.factors[key] = entry
     return entry
 
 
@@ -213,8 +215,7 @@ def cholesky_solve(
     shape: tuple[int, int],
     b: jax.Array,
 ) -> jax.Array:
-    out_shape = b.shape
-    out_dtype = jnp.result_type(data.dtype, b.dtype)
+    result = CallbackResult(b.shape, np.dtype(jnp.result_type(data.dtype, b.dtype)))
 
     def _host(data_h, b_h):
         entry = _get_or_build_factor_entry(np.asarray(data_h), indices, shape)
@@ -223,17 +224,21 @@ def cholesky_solve(
             entry.factor,
             np.array(b_h, dtype=np.float64, copy=True),
         )
-        x = np.asarray(x).astype(out_dtype, copy=False)
-        if x.shape != out_shape:
-            x = x.reshape(out_shape)
-        return x
+        return result.normalize(x)
 
-    return jax.pure_callback(
-        _host,
-        jax.ShapeDtypeStruct(out_shape, out_dtype),
-        data,
-        b,
-    )
+    return jax.pure_callback(_host, result.descriptor, data, b)
+
+
+def solve(
+    data: jax.Array,
+    indices: np.ndarray,
+    shape: tuple[int, int],
+    b: jax.Array,
+    *,
+    method: str = "lu",
+) -> jax.Array:
+    require_method(method, ("lu",), "cholmod")
+    return cholesky_solve(data, indices, shape, b)
 
 
 def cholesky_solve_and_logdet(
@@ -242,9 +247,10 @@ def cholesky_solve_and_logdet(
     shape: tuple[int, int],
     b: jax.Array,
 ) -> tuple[jax.Array, jax.Array]:
-    x_shape = b.shape
-    out_dtype = jnp.result_type(data.dtype, b.dtype)
-    ld_dtype = data.dtype
+    solve_result = CallbackResult(
+        b.shape, np.dtype(jnp.result_type(data.dtype, b.dtype))
+    )
+    logdet_result = CallbackResult((), np.dtype(data.dtype))
 
     def _host(data_h, b_h):
         entry = _get_or_build_factor_entry(np.asarray(data_h), indices, shape)
@@ -253,17 +259,13 @@ def cholesky_solve_and_logdet(
             entry.factor,
             np.array(b_h, dtype=np.float64, copy=True),
         )
-        x = np.asarray(x).astype(out_dtype, copy=False)
-        if x.shape != x_shape:
-            x = x.reshape(x_shape)
-        ld = np.asarray(entry.factor.logdet(), dtype=ld_dtype)
-        return x, ld
+        return solve_result.normalize(x), logdet_result.normalize(entry.factor.logdet())
 
     return jax.pure_callback(
         _host,
         (
-            jax.ShapeDtypeStruct(x_shape, out_dtype),
-            jax.ShapeDtypeStruct((), ld_dtype),
+            solve_result.descriptor,
+            logdet_result.descriptor,
         ),
         data,
         b,
@@ -275,14 +277,13 @@ def logdet(
     indices: np.ndarray,
     shape: tuple[int, int],
 ) -> jax.Array:
-    out_dtype = data.dtype
+    result = CallbackResult((), np.dtype(data.dtype))
 
     def _host(data_h):
         factor = _get_or_build_factor(np.asarray(data_h), indices, shape)
-        val = factor.logdet()
-        return np.asarray(val, dtype=out_dtype)
+        return result.normalize(factor.logdet())
 
-    return jax.pure_callback(_host, jax.ShapeDtypeStruct((), out_dtype), data)
+    return jax.pure_callback(_host, result.descriptor, data)
 
 
 def selected_inverse_entries_takahashi(
@@ -291,8 +292,7 @@ def selected_inverse_entries_takahashi(
     shape: tuple[int, int],
 ) -> jax.Array:
     """Selected inverse values aligned with ``indices`` via CHOLMOD + Rust."""
-    out_dtype = data.dtype
-    out_shape = (indices.shape[1],)
+    result = CallbackResult((indices.shape[1],), np.dtype(data.dtype))
     row = np.asarray(indices[0], dtype=np.int64)
     col = np.asarray(indices[1], dtype=np.int64)
 
@@ -317,11 +317,11 @@ def selected_inverse_entries_takahashi(
             col.astype(np.int32, copy=False),
             int(shape[0]),
         )
-        return np.asarray(gathered).astype(out_dtype, copy=False)
+        return result.normalize(gathered)
 
     return jax.pure_callback(
         _host,
-        jax.ShapeDtypeStruct(out_shape, out_dtype),
+        result.descriptor,
         data,
     )
 

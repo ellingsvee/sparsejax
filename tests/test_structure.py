@@ -4,7 +4,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from sparsejax import SparseMatrix, SparseStructure
+from sparsejax import SparseMatrix, SparseStructure, cholesky_solve, spmv, spsolve
 from sparsejax._csr import coo_to_csr
 
 
@@ -61,3 +61,44 @@ def test_csr_int32_path_rejects_large_indices():
 
     with pytest.raises(OverflowError, match="int32"):
         coo_to_csr(indices, (1, 2**31 + 1), index_dtype=np.int32)
+
+
+def test_sparse_matrix_normalizes_array_like_data():
+    matrix = SparseMatrix([2.0], np.array([[0], [0]]), (1, 1))
+
+    assert isinstance(matrix.data, jnp.ndarray)
+    np.testing.assert_array_equal(matrix.to_dense(), [[2.0]])
+
+
+@pytest.mark.parametrize("shape", [(2,), (2, 2, 2), (2, -1)])
+def test_sparse_structure_rejects_invalid_shape(shape):
+    with pytest.raises(ValueError, match="shape"):
+        SparseStructure(np.empty((2, 0), dtype=np.int32), shape)
+
+
+def test_from_dense_rejects_non_matrix_input():
+    with pytest.raises(ValueError, match="2D"):
+        SparseMatrix.from_dense(np.ones(3))
+
+
+def test_solve_operations_reject_non_square_matrices_before_dispatch():
+    matrix = SparseMatrix([1.0], np.array([[0], [0]]), (1, 2))
+
+    with pytest.raises(ValueError, match="spsolve requires a square matrix"):
+        spsolve(matrix, jnp.ones(1))
+    with pytest.raises(ValueError, match="cholesky_solve requires a square matrix"):
+        cholesky_solve(matrix, jnp.ones(1))
+
+
+def test_cholesky_solve_rejects_invalid_rhs_rank():
+    matrix = SparseMatrix([1.0], np.array([[0], [0]]), (1, 1))
+
+    with pytest.raises(ValueError, match="1D or 2D"):
+        cholesky_solve(matrix, jnp.ones((1, 1, 1)))
+
+
+def test_spmv_rejects_rhs_with_more_than_two_dimensions():
+    matrix = SparseMatrix([1.0], np.array([[0], [0]]), (1, 1))
+
+    with pytest.raises(ValueError, match="spmv expects x to be 1- or 2-D"):
+        spmv(matrix, jnp.ones((1, 1, 1)))

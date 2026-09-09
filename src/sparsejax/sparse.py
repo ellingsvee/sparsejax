@@ -27,6 +27,20 @@ def _default_index_dtype(row: np.ndarray, col: np.ndarray, shape: Tuple[int, int
     return np.dtype(np.int32)
 
 
+def _normalize_shape(shape) -> Tuple[int, int]:
+    try:
+        normalized = tuple(int(d) for d in shape)
+    except (TypeError, ValueError) as error:
+        raise TypeError(
+            f"shape must contain two integer dimensions, got {shape!r}"
+        ) from error
+    if len(normalized) != 2:
+        raise ValueError(f"shape must have length 2, got {shape!r}")
+    if normalized[0] < 0 or normalized[1] < 0:
+        raise ValueError(f"shape dimensions must be non-negative, got {normalized}")
+    return normalized[0], normalized[1]
+
+
 @dataclass(frozen=True)
 class SparseStructure:
     """Static sparsity pattern shared by one or more value arrays."""
@@ -35,18 +49,14 @@ class SparseStructure:
     shape: Tuple[int, int]
 
     def __post_init__(self) -> None:
+        shape = _normalize_shape(self.shape)
         indices = np.asarray(self.indices)
         if indices.ndim != 2 or indices.shape[0] != 2:
             raise ValueError(f"indices must be [2, nnz], got {indices.shape}")
         if indices.dtype not in _SUPPORTED_INDEX_DTYPES:
             indices = indices.astype(
-                _default_index_dtype(indices[0], indices[1], self.shape)
+                _default_index_dtype(indices[0], indices[1], shape)
             )
-        shape = tuple(int(d) for d in self.shape)
-        if len(shape) != 2:
-            raise ValueError(f"shape must have length 2, got {self.shape}")
-        if shape[0] < 0 or shape[1] < 0:
-            raise ValueError(f"shape dimensions must be non-negative, got {shape}")
         if indices.size:
             row, col = indices
             if row.min(initial=0) < 0 or col.min(initial=0) < 0:
@@ -92,6 +102,7 @@ class SparseStructure:
         *,
         index_dtype=None,
     ) -> "SparseStructure":
+        shape = _normalize_shape(shape)
         row_arr = np.asarray(row)
         col_arr = np.asarray(col)
         if row_arr.shape != col_arr.shape:
@@ -100,12 +111,12 @@ class SparseStructure:
                 f"got {row_arr.shape} and {col_arr.shape}"
             )
         if index_dtype is None:
-            index_dtype = _default_index_dtype(row_arr, col_arr, tuple(shape))
+            index_dtype = _default_index_dtype(row_arr, col_arr, shape)
         dt = _normalize_index_dtype(index_dtype)
         indices = np.stack(
             [row_arr.astype(dt, copy=False), col_arr.astype(dt, copy=False)], axis=0
         )
-        return cls(indices=indices, shape=tuple(shape))
+        return cls(indices=indices, shape=shape)
 
     def transpose(self) -> "SparseStructure":
         m, n = self.shape
@@ -140,6 +151,7 @@ class SparseMatrix:
         *,
         structure: SparseStructure | None = None,
     ) -> None:
+        data = jnp.asarray(data)
         if structure is None:
             if isinstance(indices, SparseStructure):
                 if shape is not None:
@@ -153,7 +165,7 @@ class SparseMatrix:
                         "SparseMatrix requires indices and shape, or structure"
                     )
                 structure = SparseStructure(
-                    indices=np.asarray(indices), shape=tuple(shape)
+                    indices=np.asarray(indices), shape=_normalize_shape(shape)
                 )
         elif indices is not None or shape is not None:
             raise ValueError("pass either structure or indices/shape, not both")
@@ -210,6 +222,7 @@ class SparseMatrix:
             )
             return cls(data=jnp.asarray(data), structure=structure)
 
+        shape = _normalize_shape(shape)
         rows_np = np.asarray(row, dtype=np.int64)
         cols_np = np.asarray(col, dtype=np.int64)
         if rows_np.shape != cols_np.shape:
@@ -238,6 +251,10 @@ class SparseMatrix:
     @classmethod
     def from_dense(cls, dense) -> "SparseMatrix":
         dense_np = np.asarray(dense)
+        if dense_np.ndim != 2:
+            raise ValueError(
+                f"from_dense requires a 2D array, got shape {dense_np.shape}"
+            )
         row, col = np.nonzero(dense_np)
         data = dense_np[row, col]
         return cls.from_coo(data, row, col, (dense_np.shape[0], dense_np.shape[1]))

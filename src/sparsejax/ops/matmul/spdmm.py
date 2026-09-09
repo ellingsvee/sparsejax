@@ -112,6 +112,8 @@ def spmv(
     backend: str | None = "auto",
 ) -> jax.Array:
     del backend
+    if x.ndim not in (1, 2):
+        raise ValueError(f"spmv expects x to be 1- or 2-D, got ndim={x.ndim}")
     out_shape = (A.shape[1], A.shape[0]) if transpose else A.shape
     if x.shape[0] != out_shape[1]:
         raise ValueError(f"spmv shape mismatch: A is {out_shape}, x is {x.shape}")

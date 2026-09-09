@@ -4,7 +4,10 @@ Lowerings adapted from the jax.experimental.sparse module
 
 from __future__ import annotations
 
+import logging
+from dataclasses import dataclass
 from functools import lru_cache, partial
+from importlib import import_module
 from typing import Tuple
 
 import jax
@@ -16,68 +19,53 @@ from jax._src import ffi as _jax_ffi
 from jax._src.interpreters import mlir
 
 
-_REGISTERED = False
-_HAVE_GPU = False
-_HAVE_CPU = False
+_LOGGER = logging.getLogger(__name__)
 
 
-def _ensure_registered() -> None:
-    """Forward jaxlib's sparse FFI capsules into the JAX FFI registry."""
-    global _REGISTERED, _HAVE_GPU, _HAVE_CPU
-    if _REGISTERED:
-        return
+@dataclass(frozen=True, slots=True)
+class _SparseFfiState:
+    cpu: frozenset[str]
+    gpu: frozenset[str]
+
+
+def _register_targets(module_name: str) -> frozenset[str]:
     try:
-        from jaxlib import gpu_sparse  # type: ignore
+        module = import_module(f"jaxlib.{module_name}")
+        registrations = module.registrations()
+    except (ImportError, AttributeError) as error:
+        _LOGGER.debug("%s FFI targets are unavailable: %s", module_name, error)
+        return frozenset()
 
-        for platform, targets in gpu_sparse.registrations().items():
-            for name, capsule, api_version in targets:
-                try:
-                    jax.ffi.register_ffi_target(
-                        name,
-                        capsule,
-                        platform=platform,
-                        api_version=api_version,
-                    )
-                except Exception:
-                    pass
-            if targets:
-                _HAVE_GPU = True
-    except ImportError:  # pragma: no cover
-        pass
-
-    try:
-        from jaxlib import cpu_sparse  # type: ignore
-
-        for platform, targets in cpu_sparse.registrations().items():
-            for name, capsule, api_version in targets:
-                try:
-                    jax.ffi.register_ffi_target(
-                        name,
-                        capsule,
-                        platform=platform,
-                        api_version=api_version,
-                    )
-                except Exception:
-                    pass
-            if targets:
-                _HAVE_CPU = True
-    except ImportError:  # pragma: no cover
-        pass
-    _REGISTERED = True
+    registered = set()
+    for platform, targets in registrations.items():
+        for name, capsule, api_version in targets:
+            try:
+                jax.ffi.register_ffi_target(
+                    name,
+                    capsule,
+                    platform=platform,
+                    api_version=api_version,
+                )
+                registered.add(name)
+            except Exception as error:
+                _LOGGER.debug("could not register FFI target %s: %s", name, error)
+    return frozenset(registered)
 
 
-# Make sure FFI targets are visible before any lowering compiles.
-_ensure_registered()
+_FFI_STATE = _SparseFfiState(
+    cpu=_register_targets("cpu_sparse"),
+    gpu=_register_targets("gpu_sparse"),
+)
 
 
 @lru_cache(maxsize=128)
 def _csr_matvec_descriptor(
     rows: int, cols: int, nnz: int, transpose: bool, dtype_str: str
 ) -> Tuple[int, bytes]:
-    from jaxlib import gpu_sparse  # type: ignore
+    from jaxlib import gpu_sparse
 
     dt = np.dtype(dtype_str)
-    buf_size, opaque = gpu_sparse._cusparse.build_csr_matvec_descriptor(
+    buf_size, opaque = gpu_sparse._cusparse.build_csr_matvec_descriptor(  # ty: ignore[unresolved-attribute]
         dt, dt, dt, np.dtype(np.int32), rows, cols, nnz, transpose
     )
     return int(buf_size), bytes(opaque)
@@ -87,10 +75,10 @@ def _csr_matvec_descriptor(
 def _csr_matmat_descriptor(
     rows: int, cols: int, ncols: int, nnz: int, transpose: bool, dtype_str: str
 ) -> Tuple[int, bytes]:
-    from jaxlib import gpu_sparse  # type: ignore
+    from jaxlib import gpu_sparse
 
     dt = np.dtype(dtype_str)
-    buf_size, opaque = gpu_sparse._cusparse.build_csr_matmat_descriptor(
+    buf_size, opaque = gpu_sparse._cusparse.build_csr_matmat_descriptor(  # ty: ignore[unresolved-attribute]
         dt, dt, dt, np.dtype(np.int32), rows, cols, ncols, nnz, transpose
     )
     return int(buf_size), bytes(opaque)
@@ -144,7 +132,9 @@ dispatch.simple_impl(csr_matmat_p)
 def _csr_matmat_gpu_lowering(ctx, data, indices, indptr, B, *, shape, transpose):
     rows, cols = shape
     data_aval, _, _, B_aval = ctx.avals_in
-    if not _supported_dtype(data_aval.dtype):
+    if "cusparse_csr_matmat_ffi" not in _FFI_STATE.gpu or not _supported_dtype(
+        data_aval.dtype
+    ):
         return mlir.lower_fun(_csr_matmat_jax_impl, multiple_results=False)(
             ctx, data, indices, indptr, B, shape=shape, transpose=transpose
         )
@@ -160,9 +150,10 @@ def _csr_matmat_gpu_lowering(ctx, data, indices, indptr, B, *, shape, transpose)
 
 
 def _csr_matmat_cpu_lowering(ctx, data, indices, indptr, B, *, shape, transpose):
-    rows, cols = shape
-    data_aval, _, _, B_aval = ctx.avals_in
-    if not _supported_dtype(data_aval.dtype):
+    data_aval, _, _, _ = ctx.avals_in
+    if "cpu_csr_sparse_dense_ffi" not in _FFI_STATE.cpu or not _supported_dtype(
+        data_aval.dtype
+    ):
         return mlir.lower_fun(_csr_matmat_jax_impl, multiple_results=False)(
             ctx, data, indices, indptr, B, shape=shape, transpose=transpose
         )
@@ -187,8 +178,14 @@ def csr_matmat(
     shape: Tuple[int, int],
     transpose: bool = False,
 ) -> jax.Array:
+    dtype = jnp.result_type(data.dtype, B.dtype)
     return csr_matmat_p.bind(
-        data, indices, indptr, B, shape=tuple(shape), transpose=bool(transpose)
+        data.astype(dtype),
+        indices,
+        indptr,
+        B.astype(dtype),
+        shape=tuple(shape),
+        transpose=bool(transpose),
     )
 
 
@@ -217,7 +214,9 @@ dispatch.simple_impl(csr_matvec_p)
 def _csr_matvec_gpu_lowering(ctx, data, indices, indptr, x, *, shape, transpose):
     rows, cols = shape
     data_aval, _, _, _ = ctx.avals_in
-    if not _supported_dtype(data_aval.dtype):
+    if "cusparse_csr_matvec_ffi" not in _FFI_STATE.gpu or not _supported_dtype(
+        data_aval.dtype
+    ):
         return mlir.lower_fun(_csr_matvec_jax_impl, multiple_results=False)(
             ctx, data, indices, indptr, x, shape=shape, transpose=transpose
         )
@@ -237,7 +236,7 @@ def _csr_matvec_cpu_lowering(ctx, data, indices, indptr, x, *, shape, transpose)
         mlir.lower_fun(_csr_matvec_jax_impl, multiple_results=False)(
             ctx, data, indices, indptr, x, shape=shape, transpose=transpose
         )
-        if transpose
+        if transpose or "cpu_csr_sparse_dense_ffi" not in _FFI_STATE.cpu
         else _csr_matvec_cpu_via_matmat(ctx, data, indices, indptr, x, shape=shape)
     )
 
@@ -269,6 +268,12 @@ def csr_matvec(
     shape: Tuple[int, int],
     transpose: bool = False,
 ) -> jax.Array:
+    dtype = jnp.result_type(data.dtype, x.dtype)
     return csr_matvec_p.bind(
-        data, indices, indptr, x, shape=tuple(shape), transpose=bool(transpose)
+        data.astype(dtype),
+        indices,
+        indptr,
+        x.astype(dtype),
+        shape=tuple(shape),
+        transpose=bool(transpose),
     )

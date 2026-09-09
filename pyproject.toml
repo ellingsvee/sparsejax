@@ -53,3 +53,7 @@ module-name = "sparsejax.rust_backend"
 python-packages = ["sparsejax"]
 python-source = "src"
 manifest-path = "Cargo.toml"
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*.py" = ["E402"]
+"examples/*.py" = ["E402"]

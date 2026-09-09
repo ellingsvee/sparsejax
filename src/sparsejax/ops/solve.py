@@ -5,38 +5,21 @@ from functools import partial
 import jax
 import numpy as np
 
+from sparsejax import backends
 from sparsejax.sparse import SparseMatrix
-from sparsejax.utils import _resolve_backend
+from sparsejax.utils import _resolve_backend, _validate_rhs, _validate_square
 
 
 def _dispatch_solve(
     backend_name: str,
     data: jax.Array,
-    row: np.ndarray,
-    col: np.ndarray,
+    indices: np.ndarray,
     shape: tuple,
     b: jax.Array,
     method: str,
 ) -> jax.Array:
-    if backend_name == "scipy":
-        from sparsejax.backends import scipy_backend
-
-        return scipy_backend.solve(data, row, col, shape, b, method=method)
-    if backend_name in ("cholmod", "cholmod_takahashi"):
-        from sparsejax.backends import cholmod_backend
-
-        indices = np.stack([np.asarray(row), np.asarray(col)], axis=0)
-        return cholmod_backend.cholesky_solve(data, indices, shape, b)
-    if backend_name == "cudss_ffi":
-        from sparsejax.backends import cudss_ffi_backend
-
-        indices = np.stack([np.asarray(row), np.asarray(col)], axis=0)
-        return cudss_ffi_backend.solve(data, indices, shape, b, method=method)
-    if backend_name == "cudss":
-        from sparsejax.backends import cudss_backend
-
-        return cudss_backend.solve(data, row, col, shape, b, method=method)
-    raise ValueError(f"unknown backend: {backend_name!r}")
+    module = backends.load_backend(backend_name)
+    return module.solve(data, indices, shape, b, method=method)
 
 
 @partial(jax.custom_vjp, nondiff_argnums=(2, 3, 4, 5, 6))
@@ -50,12 +33,12 @@ def _spsolve_impl(
     transpose: bool,
 ):
     if transpose:
-        row, col = indices[1], indices[0]
+        solve_indices = indices[::-1]
         shp = (shape[1], shape[0])
     else:
-        row, col = indices[0], indices[1]
+        solve_indices = indices
         shp = shape
-    return _dispatch_solve(backend_name, data, row, col, shp, b, method)
+    return _dispatch_solve(backend_name, data, solve_indices, shp, b, method)
 
 
 def _spsolve_fwd(data, b, indices, shape, backend_name, method, transpose):
@@ -88,7 +71,7 @@ def spsolve(
     spd: bool = False,
     transpose: bool = False,
 ) -> jax.Array:
-    if b.shape[0] != A.shape[0]:
-        raise ValueError(f"shape mismatch: A is {A.shape}, b is {b.shape}")
+    _validate_square(A, "spsolve")
+    _validate_rhs(A, b, "spsolve", transpose=transpose)
     backend_name = _resolve_backend(A, backend, spd=spd)
     return _spsolve_impl(A.data, b, A.indices, A.shape, backend_name, method, transpose)

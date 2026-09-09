@@ -1,14 +1,17 @@
 from __future__ import annotations
 
+from collections.abc import Callable
+from dataclasses import dataclass
 from functools import partial
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 
+from sparsejax import backends
 from sparsejax.dense_mode import is_dense_mode
 from sparsejax.sparse import SparseMatrix
-from sparsejax.utils import _resolve_backend
+from sparsejax.utils import _resolve_backend, _validate_rhs, _validate_square
 
 
 def _dense_cholesky_solve(A: SparseMatrix, b: jax.Array) -> jax.Array:
@@ -34,25 +37,8 @@ def _dispatch_chol_solve(
     shape: tuple,
     b: jax.Array,
 ) -> jax.Array:
-    if backend_name in ("cholmod", "cholmod_takahashi"):
-        from sparsejax.backends import cholmod_backend
-
-        return cholmod_backend.cholesky_solve(data, indices, shape, b)
-    if backend_name == "cudss_ffi":
-        from sparsejax.backends import cudss_ffi_backend
-
-        return cudss_ffi_backend.cholesky_solve(data, indices, shape, b)
-    if backend_name == "cudss":
-        from sparsejax.backends import cudss_backend
-
-        return cudss_backend.cholesky_solve(data, indices, shape, b)
-    if backend_name == "scipy":
-        # scipy has no Cholesky; fall back to LU which still produces the
-        # same solve for SPD matrices (slower).
-        from sparsejax.backends import scipy_backend
-
-        return scipy_backend.solve(data, indices[0], indices[1], shape, b, method="lu")
-    raise ValueError(f"unknown cholesky backend: {backend_name!r}")
+    module = backends.load_backend(backend_name)
+    return module.cholesky_solve(data, indices, shape, b)
 
 
 def _dispatch_chol_solve_and_logdet(
@@ -62,24 +48,8 @@ def _dispatch_chol_solve_and_logdet(
     shape: tuple,
     b: jax.Array,
 ) -> tuple[jax.Array, jax.Array]:
-    if backend_name in ("cholmod", "cholmod_takahashi"):
-        from sparsejax.backends import cholmod_backend
-
-        return cholmod_backend.cholesky_solve_and_logdet(data, indices, shape, b)
-    if backend_name == "scipy":
-        from sparsejax.backends import scipy_backend
-
-        return scipy_backend.solve_and_logdet(data, indices, shape, b)
-    if backend_name == "cudss_ffi":
-        from sparsejax.backends import cudss_ffi_backend
-
-        return cudss_ffi_backend.cholesky_solve_and_logdet(data, indices, shape, b)
-
-    x = _dispatch_chol_solve(backend_name, data, indices, shape, b)
-    from .logdet import _dispatch_logdet
-
-    ld = _dispatch_logdet(backend_name, data, indices, shape)
-    return x, ld
+    module = backends.load_backend(backend_name)
+    return module.cholesky_solve_and_logdet(data, indices, shape, b)
 
 
 @partial(jax.custom_vjp, nondiff_argnums=(2, 3, 4))
@@ -201,8 +171,8 @@ def cholesky_solve(
     backend: str | None = "auto",
 ) -> jax.Array:
     """Solve ``A x = b`` for a sparse SPD ``A``."""
-    if b.shape[0] != A.shape[0]:
-        raise ValueError(f"shape mismatch: A is {A.shape}, b is {b.shape}")
+    _validate_square(A, "cholesky_solve")
+    _validate_rhs(A, b, "cholesky_solve")
     if is_dense_mode():
         return _dense_cholesky_solve(A, b)
     backend_name = _resolve_backend(A, backend)
@@ -216,34 +186,32 @@ def cholesky_solve_and_logdet(
     backend: str | None = "auto",
 ) -> tuple[jax.Array, jax.Array]:
     """Solve ``A x = b`` and return ``(x, logdet(A))`` from one factorization."""
-    if b.shape[0] != A.shape[0]:
-        raise ValueError(f"shape mismatch: A is {A.shape}, b is {b.shape}")
-    if A.shape[0] != A.shape[1]:
-        raise ValueError(f"logdet requires square matrix, got {A.shape}")
+    _validate_square(A, "cholesky_solve_and_logdet")
+    _validate_rhs(A, b, "cholesky_solve_and_logdet")
     if is_dense_mode():
         return _dense_cholesky_solve_and_logdet(A, b)
     backend_name = _resolve_backend(A, backend)
     return _cholesky_solve_and_logdet_impl(A.data, b, A.indices, A.shape, backend_name)
 
 
+@dataclass(frozen=True, slots=True)
 class CholeskyFactor:
     """An opaque factor object. Call it on a vector to solve."""
 
-    def __init__(self, solve_fn, logdet_val: float | None):
-        self._solve = solve_fn
-        self._logdet = logdet_val
+    solve_fn: Callable[[jax.Array], jax.Array]
+    logdet_val: float | None
 
     def __call__(self, b: jax.Array) -> jax.Array:
-        return self._solve(b)
+        return self.solve_fn(b)
 
     def solve(self, b: jax.Array) -> jax.Array:
-        return self._solve(b)
+        return self.solve_fn(b)
 
     @property
     def logdet(self) -> float:
-        if self._logdet is None:
+        if self.logdet_val is None:
             raise RuntimeError("logdet not computed by this backend")
-        return self._logdet
+        return self.logdet_val
 
 
 def cholesky_factor(
@@ -255,29 +223,9 @@ def cholesky_factor(
 
     Returns an object you can call like ``factor(b)``. Not usable inside jit.
     """
+    _validate_square(A, "cholesky_factor")
     backend_name = _resolve_backend(A, backend)
     data = np.asarray(A.data)
-    if backend_name in ("cholmod", "cholmod_takahashi"):
-        from sparsejax.backends import cholmod_backend
-
-        return cholmod_backend.build_factor(data, A.indices, A.shape)
-    if backend_name == "cudss_ffi":
-        from sparsejax.backends import cudss_ffi_backend
-
-        return cudss_ffi_backend.build_factor(A.data, A.indices, A.shape)
-    if backend_name == "cudss":
-        from sparsejax.backends import cudss_backend
-
-        return cudss_backend.build_factor(data, A.indices, A.shape)
-    if backend_name == "scipy":
-        import scipy.sparse as sp
-        import scipy.sparse.linalg as spla
-
-        mat = sp.coo_matrix((data, (A.indices[0], A.indices[1])), shape=A.shape).tocsc()
-        lu = spla.splu(mat)
-
-        def solve(b):
-            return jnp.asarray(lu.solve(np.asarray(b)))
-
-        return CholeskyFactor(solve_fn=solve, logdet_val=None)
-    raise ValueError(f"unknown backend: {backend_name!r}")
+    module = backends.load_backend(backend_name)
+    factor_data = A.data if backend_name == "cudss_ffi" else data
+    return module.build_factor(factor_data, A.indices, A.shape)

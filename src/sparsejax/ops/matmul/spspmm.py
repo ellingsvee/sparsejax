@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+from dataclasses import dataclass
 from functools import partial
 import weakref
 
@@ -13,29 +15,26 @@ from sparsejax.sparse import SparseMatrix
 from sparsejax.utils import _resolve_backend
 
 
+@dataclass(frozen=True, slots=True)
 class _PatternCacheEntry:
-    __slots__ = ("indices", "a_ref", "b_ref")
-
-    def __init__(self, indices, a_ref, b_ref):
-        self.indices = indices
-        self.a_ref = a_ref
-        self.b_ref = b_ref
+    indices: np.ndarray
+    a_ref: weakref.ReferenceType | None
+    b_ref: weakref.ReferenceType | None
 
 
+@dataclass(frozen=True, slots=True)
 class _StaticPlanCacheEntry:
-    __slots__ = ("c_pos", "a_pos", "b_pos", "a_ref", "b_ref", "c_ref")
-
-    def __init__(self, c_pos, a_pos, b_pos, a_ref, b_ref, c_ref):
-        self.c_pos = c_pos
-        self.a_pos = a_pos
-        self.b_pos = b_pos
-        self.a_ref = a_ref
-        self.b_ref = b_ref
-        self.c_ref = c_ref
+    c_pos: np.ndarray
+    a_pos: np.ndarray
+    b_pos: np.ndarray
+    a_ref: weakref.ReferenceType | None
+    b_ref: weakref.ReferenceType | None
+    c_ref: weakref.ReferenceType | None
 
 
 _PATTERN_CACHE: dict[tuple[int, tuple, int, tuple], _PatternCacheEntry] = {}
 _STATIC_PLAN_CACHE: dict[tuple[int, tuple, int, tuple, int], _StaticPlanCacheEntry] = {}
+_LOGGER = logging.getLogger(__name__)
 
 
 def _is_gpu_oom(e: BaseException) -> bool:
@@ -71,7 +70,7 @@ def _dispatch_spspmm(
     b_col,
     b_shape,
 ):
-    if backend_name in ("scipy", "cholmod"):
+    if backend_name in ("scipy", "cholmod", "cholmod_takahashi"):
         from sparsejax.backends import scipy_backend
 
         return scipy_backend.spspmm(
@@ -98,7 +97,12 @@ def _dispatch_spspmm(
                 b_col,
                 b_shape,
             )
-        except (ImportError, RuntimeError, MemoryError):
+        except (ImportError, RuntimeError, MemoryError) as error:
+            _LOGGER.warning(
+                "backend %s failed during sparse multiplication; falling back to scipy: %s",
+                backend_name,
+                error,
+            )
             from sparsejax.backends import scipy_backend
 
             return scipy_backend.spspmm(
@@ -114,6 +118,11 @@ def _dispatch_spspmm(
         except Exception as e:
             if not _is_gpu_oom(e):
                 raise
+            _LOGGER.warning(
+                "backend %s ran out of memory during sparse multiplication; "
+                "falling back to scipy",
+                backend_name,
+            )
             from sparsejax.backends import scipy_backend
 
             return scipy_backend.spspmm(
@@ -395,7 +404,7 @@ def _spspmm_impl(
     b_col = np.asarray(b_indices[1])
     c_row = np.asarray(c_indices[0])
     c_col = np.asarray(c_indices[1])
-    use_scipy_csr = backend_name in ("scipy", "cholmod")
+    use_scipy_csr = backend_name in ("scipy", "cholmod", "cholmod_takahashi")
     if use_scipy_csr:
         a_csr = coo_to_csr(a_indices, a_shape)
         b_csr = coo_to_csr(b_indices, b_shape)

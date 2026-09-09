@@ -64,7 +64,7 @@ def test_spadd_grad():
         A = SparseMatrix(data=d1, indices=indices, shape=(n, n))
         B = SparseMatrix(data=d2, indices=indices, shape=(n, n))
         C = spadd(A, B)
-        return jnp.sum(C.data ** 2)
+        return jnp.sum(C.data**2)
 
     g1, g2 = jax.grad(loss, argnums=(0, 1))(d1, d2)
     # For the union pattern with identical pairings, ∂/∂d1 = 2*(d1+d2)

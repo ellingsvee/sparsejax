@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import jax
+import pytest
 
 from sparsejax import backends
 from sparsejax.utils import _device_kind_for_data, _resolve_backend
@@ -32,3 +33,19 @@ def test_resolve_backend_uses_default_backend_for_tracer_like_data(monkeypatch):
 
     assert _resolve_backend(_FakeMatrix(), "auto", spd=True) == "cudss_ffi"
     assert calls == [("gpu", True)]
+
+
+def test_unknown_backend_lists_valid_choices():
+    with pytest.raises(ValueError, match="unknown backend.*scipy.*cudss_ffi"):
+        backends.backend_info("missing")
+
+
+def test_unavailable_backend_reports_reason_and_install_hint(monkeypatch):
+    status = backends.BackendStatus(False, "ImportError: dependency missing")
+    monkeypatch.setattr(backends, "backend_status", lambda name: status)
+
+    with pytest.raises(
+        RuntimeError,
+        match="dependency missing.*Install sparsejax with the cholmod extra",
+    ):
+        backends.require_backend("cholmod")

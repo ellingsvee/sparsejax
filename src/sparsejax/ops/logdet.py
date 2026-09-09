@@ -6,32 +6,18 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from sparsejax import backends
 from sparsejax.sparse import SparseMatrix
 
 from sparsejax.dense_mode import is_dense_mode
-from sparsejax.utils import _resolve_backend
+from sparsejax.utils import _resolve_backend, _validate_square
 
 
 def _dispatch_logdet(
     backend_name: str, data: jax.Array, indices: np.ndarray, shape: tuple
 ) -> jax.Array:
-    if backend_name in ("cholmod", "cholmod_takahashi"):
-        from sparsejax.backends import cholmod_backend
-
-        return cholmod_backend.logdet(data, indices, shape)
-    if backend_name == "cudss_ffi":
-        from sparsejax.backends import cudss_ffi_backend
-
-        return cudss_ffi_backend.logdet(data, indices, shape)
-    if backend_name == "cudss":
-        from sparsejax.backends import cudss_backend
-
-        return cudss_backend.logdet(data, indices, shape)
-    if backend_name == "scipy":
-        from sparsejax.backends import scipy_backend
-
-        return scipy_backend.logdet(data, indices, shape)
-    raise ValueError(f"unknown logdet backend: {backend_name!r}")
+    module = backends.load_backend(backend_name)
+    return module.logdet(data, indices, shape)
 
 
 def _dispatch_logdet_vjp_data(
@@ -106,8 +92,7 @@ def logdet(
     backend: str | None = "auto",
 ) -> jax.Array:
     """Log-determinant of an SPD sparse matrix."""
-    if A.shape[0] != A.shape[1]:
-        raise ValueError(f"logdet requires square matrix, got {A.shape}")
+    _validate_square(A, "logdet")
     if is_dense_mode():
         return jnp.linalg.slogdet(A.to_dense())[1]
     backend_name = _resolve_backend(A, backend)

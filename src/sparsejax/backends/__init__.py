@@ -1,81 +1,138 @@
 from __future__ import annotations
 
+import logging
+from dataclasses import dataclass
+from functools import lru_cache
 from importlib import import_module
-from typing import Dict, Literal
+from typing import Literal, cast
+
+from ._common import BackendModule, BackendUnavailableError
 
 BackendName = Literal["scipy", "cholmod", "cholmod_takahashi", "cudss", "cudss_ffi"]
 
-_AVAILABILITY: Dict[str, bool] = {}
+
+@dataclass(frozen=True, slots=True)
+class BackendInfo:
+    name: BackendName
+    module: str
+    dependencies: tuple[str, ...]
+    install_hint: str
 
 
-def _probe(name: str) -> bool:
-    if name in _AVAILABILITY:
-        return _AVAILABILITY[name]
+@dataclass(frozen=True, slots=True)
+class BackendStatus:
+    available: bool
+    reason: str | None = None
+
+
+_BACKENDS = (
+    BackendInfo("scipy", "scipy_backend", ("scipy.sparse",), "Install scipy."),
+    BackendInfo(
+        "cholmod",
+        "cholmod_backend",
+        ("sksparse.cholmod",),
+        "Install sparsejax with the cholmod extra.",
+    ),
+    BackendInfo(
+        "cholmod_takahashi",
+        "cholmod_backend",
+        ("sksparse.cholmod", "sparsejax.rust_backend"),
+        "Install sparsejax with the cholmod and rust extras.",
+    ),
+    BackendInfo(
+        "cudss",
+        "cudss_backend",
+        ("cupy", "nvmath.sparse.advanced"),
+        "Install sparsejax with the cuda extra.",
+    ),
+    BackendInfo(
+        "cudss_ffi",
+        "cudss_ffi_backend",
+        (),
+        "Build sparsejax from source with the cuda extra.",
+    ),
+)
+_BY_NAME = {backend.name: backend for backend in _BACKENDS}
+_LOGGER = logging.getLogger(__name__)
+
+
+def backend_info(name: str) -> BackendInfo:
     try:
-        if name == "scipy":
-            import scipy.sparse  # noqa: F401
+        return _BY_NAME[cast(BackendName, name)]
+    except KeyError:
+        choices = ", ".join(_BY_NAME)
+        raise ValueError(
+            f"unknown backend {name!r}; expected one of: {choices}"
+        ) from None
 
-            ok = True
-        elif name == "cholmod":
-            from sksparse import cholmod  # noqa: F401
 
-            ok = True
-        elif name == "cholmod_takahashi":
-            from sksparse import cholmod  # noqa: F401
+def load_backend(name: str) -> BackendModule:
+    info = backend_info(name)
+    module = import_module(f"{__name__}.{info.module}")
+    return cast(BackendModule, module)
 
-            import_module("sparsejax.rust_backend")
 
-            ok = True
-        elif name == "cudss":
-            import cupy  # noqa: F401
-            from nvmath.sparse.advanced import direct_solver  # noqa: F401
+@lru_cache(maxsize=None)
+def backend_status(name: str) -> BackendStatus:
+    info = backend_info(name)
+    try:
+        for dependency in info.dependencies:
+            import_module(dependency)
+        if info.name == "cudss_ffi":
+            module = import_module(f"{__name__}.{info.module}")
+            if not module.is_available():
+                raise RuntimeError("native CUDA FFI handlers are not usable")
+    except Exception as error:
+        status = BackendStatus(False, f"{type(error).__name__}: {error}")
+        _LOGGER.debug("backend %s is unavailable: %s", info.name, status.reason)
+    else:
+        status = BackendStatus(True)
+        _LOGGER.debug("backend %s is available", info.name)
 
-            ok = True
-        elif name == "cudss_ffi":
-            from . import cudss_ffi_backend
-
-            ok = cudss_ffi_backend.is_available()
-        else:
-            ok = False
-    except Exception:
-        ok = False
-    _AVAILABILITY[name] = ok
-    return ok
+    return status
 
 
 def is_available(name: BackendName) -> bool:
-    return _probe(name)
+    return backend_status(name).available
 
 
 def available_backends() -> list[str]:
-    return [
-        n
-        for n in ("scipy", "cholmod", "cholmod_takahashi", "cudss_ffi", "cudss")
-        if _probe(n)
-    ]
+    return [backend.name for backend in _BACKENDS if is_available(backend.name)]
 
 
-def select_backend(device_kind: str, *, spd: bool = False) -> str:
-    """Pick a reasonable default backend.
+def require_backend(name: str) -> BackendName:
+    info = backend_info(name)
+    status = backend_status(info.name)
+    if not status.available:
+        detail = f" ({status.reason})" if status.reason else ""
+        raise BackendUnavailableError(
+            f"backend {name!r} is unavailable{detail}. {info.install_hint}"
+        )
+    return info.name
 
-    Parameters
-    ----------
-    device_kind : str
-        "cpu" or "gpu" (as reported by ``jax.Array.device().platform``).
-    spd : bool
-        Whether the matrix is known SPD — if so, prefer Cholmod on CPU.
-    """
-    if device_kind == "gpu" and is_available("cudss_ffi"):
-        return "cudss_ffi"
-    if device_kind == "gpu" and is_available("cudss"):
-        return "cudss"
-    if spd and is_available("cholmod_takahashi"):
-        return "cholmod_takahashi"
-    if spd and is_available("cholmod"):
-        return "cholmod"
-    if is_available("scipy"):
-        return "scipy"
+
+def select_backend(device_kind: str, *, spd: bool = False) -> BackendName:
+    candidates: tuple[BackendName, ...]
+    if device_kind == "gpu":
+        cpu_fallbacks: tuple[BackendName, ...] = (
+            ("cholmod_takahashi", "cholmod", "scipy") if spd else ("scipy",)
+        )
+        candidates = ("cudss_ffi", "cudss", *cpu_fallbacks)
+    elif spd:
+        candidates = ("cholmod_takahashi", "cholmod", "scipy")
+    else:
+        candidates = ("scipy",)
+
+    for name in candidates:
+        if is_available(name):
+            _LOGGER.debug(
+                "selected backend %s for device=%s, spd=%s",
+                name,
+                device_kind,
+                spd,
+            )
+            return name
     raise RuntimeError(
-        "No sparse backend available. Install scipy (`pip install scipy`) "
-        "for the baseline CPU backend."
+        f"no sparse backend is available for device={device_kind!r}, spd={spd}; "
+        "install scipy for the baseline CPU backend"
     )

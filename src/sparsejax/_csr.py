@@ -5,14 +5,16 @@ Also ensure the factor token is stable. This is a process-unique integer that se
 
 from __future__ import annotations
 
-from typing import NamedTuple, Tuple
+from dataclasses import dataclass
+from typing import Tuple
 import threading
 import weakref
 
 import numpy as np
 
 
-class CsrStructure(NamedTuple):
+@dataclass(frozen=True, slots=True)
+class CsrStructure:
     indptr: np.ndarray
     col_idx: np.ndarray
     order: np.ndarray
@@ -22,7 +24,7 @@ class CsrStructure(NamedTuple):
     indices_ref: "weakref.ReferenceType[np.ndarray] | None"
 
 
-_CACHE: dict[tuple[int, str], CsrStructure] = {}
+_CACHE: dict[tuple[int, str, str], CsrStructure] = {}
 _TOKEN_LOCK = threading.Lock()
 _NEXT_TOKEN = 1
 
@@ -49,7 +51,7 @@ def _native_drop_token(token: int) -> None:
             pass
 
 
-def _on_indices_collected(key: tuple[int, str], token: int) -> None:
+def _on_indices_collected(key: tuple[int, str, str], token: int) -> None:
     _CACHE.pop(key, None)
     _native_drop_token(token)
 

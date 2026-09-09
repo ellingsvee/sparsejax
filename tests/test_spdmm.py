@@ -45,9 +45,7 @@ class TestSpdmm:
         rng = np.random.default_rng(1)
         X = _put(rng.standard_normal((6, 3)), device)
         Y = spdmm(A, X, transpose=True)
-        np.testing.assert_allclose(
-            np.asarray(Y), A_dense.T @ np.asarray(X), atol=ATOL
-        )
+        np.testing.assert_allclose(np.asarray(Y), A_dense.T @ np.asarray(X), atol=ATOL)
 
     def test_grad(self, device):
         A_dense = _make_general(5, seed=4)

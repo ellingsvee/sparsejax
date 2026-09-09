@@ -17,7 +17,7 @@ def _install_fake_cholmod(monkeypatch, **attrs):
     sksparse.cholmod = cholmod
     monkeypatch.setitem(sys.modules, "sksparse", sksparse)
     monkeypatch.setitem(sys.modules, "sksparse.cholmod", cholmod)
-    monkeypatch.setattr(cholmod_backend, "_CHOLMOD_API", None)
+    monkeypatch.setattr(cholmod_backend._STATE, "api", None)
 
 
 def test_cholmod_api_prefers_scikit_sparse_0_5_api(monkeypatch):

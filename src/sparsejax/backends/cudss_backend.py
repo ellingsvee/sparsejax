@@ -1,205 +1,216 @@
-"""cuDSS/cuSPARSE GPU backend via ``nvmath-python`` + ``cupy``. Prefer :mod:`cudss_ffi_backend` whenever possible..."""
-
 from __future__ import annotations
 
-from typing import Tuple
+import logging
+from dataclasses import dataclass
+from functools import lru_cache
+from typing import Any
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 
+from ._common import (
+    BackendExecutionError,
+    BackendUnavailableError,
+    CallbackResult,
+    MatrixType,
+    require_method,
+    require_square,
+)
 
-def _require_nvmath():
+
+@dataclass(frozen=True, slots=True)
+class _NvmathApi:
+    direct_solver: Any
+    matrix_types: Any
+    cupy: Any
+    sparse: Any
+
+
+_LOGGER = logging.getLogger(__name__)
+
+
+@lru_cache(maxsize=1)
+def _require_nvmath() -> _NvmathApi:
     try:
-        import cupy  # noqa: F401
-        import cupyx.scipy.sparse  # noqa: F401
-        from nvmath.sparse.advanced import direct_solver, DirectSolverMatrixType
-    except ImportError as e:  # pragma: no cover - env-dependent
-        raise RuntimeError(
-            "cudss backend requires nvmath-python[cu13] and cupy."
-        ) from e
-    return direct_solver, DirectSolverMatrixType
-
-
-_MATRIX_TYPES = {"general": "GENERAL", "spd": "SPD", "symmetric": "SYMMETRIC"}
-
-
-def _cudss_solve_host(
-    data_h,
-    b_h,
-    row,
-    col,
-    shape: Tuple[int, int],
-    matrix_type: str,
-):
-    direct_solver, DirectSolverMatrixType = _require_nvmath()
-    import cupy as cp
-    import cupyx.scipy.sparse as cusp
-
-    m, n = shape
-    if m != n:
-        raise ValueError(f"cuDSS requires square matrix, got {shape}")
-
-    data_gpu = cp.asarray(data_h)
-    row_gpu = cp.asarray(row, dtype=cp.int32)
-    col_gpu = cp.asarray(col, dtype=cp.int32)
-    A = cusp.coo_matrix((data_gpu, (row_gpu, col_gpu)), shape=shape).tocsr()
-    # nvmath requires col-major layout for multi-column RHS.
-    b_np = np.asarray(b_h)
-    if b_np.ndim == 2:
-        b_np = np.asfortranarray(b_np)
-    b_gpu = cp.asarray(b_np)
-
-    mtype_name = _MATRIX_TYPES.get(matrix_type)
-    if mtype_name is None:
-        raise ValueError(
-            f"unknown cuDSS matrix_type {matrix_type!r}; "
-            f"expected one of {list(_MATRIX_TYPES)}"
-        )
-    options = {"sparse_system_type": getattr(DirectSolverMatrixType, mtype_name)}
-    x_gpu = direct_solver(A, b_gpu, options=options)
-    if not isinstance(x_gpu, cp.ndarray):
-        x_gpu = cp.asarray(x_gpu)
-    return cp.asnumpy(x_gpu).astype(data_h.dtype, copy=False)
-
-
-def _solve_common(data, row, col, shape, b, matrix_type: str):
-    out_shape = b.shape
-    out_dtype = jnp.result_type(data.dtype, b.dtype)
-    row_s = np.asarray(row, dtype=np.int32)
-    col_s = np.asarray(col, dtype=np.int32)
-    shape_s = tuple(shape)
-
-    def _host(data_h, b_h):
-        return _cudss_solve_host(
-            np.asarray(data_h),
-            np.asarray(b_h),
-            row_s,
-            col_s,
-            shape_s,
-            matrix_type,
-        )
-
-    return jax.pure_callback(
-        _host,
-        jax.ShapeDtypeStruct(out_shape, out_dtype),
-        data,
-        b,
+        import cupy
+        import cupyx.scipy.sparse
+        from nvmath.sparse.advanced import DirectSolverMatrixType, direct_solver
+    except ImportError as error:
+        raise BackendUnavailableError(
+            "cudss requires nvmath-python and cupy; install sparsejax with the cuda extra"
+        ) from error
+    return _NvmathApi(
+        direct_solver,
+        DirectSolverMatrixType,
+        cupy,
+        cupyx.scipy.sparse,
     )
 
 
-def solve(
+def _matrix_type_option(api: _NvmathApi, matrix_type: MatrixType) -> dict[str, Any]:
+    return {"sparse_system_type": getattr(api.matrix_types, matrix_type.name)}
+
+
+def _gpu_matrix(
+    api: _NvmathApi,
     data,
-    row,
-    col,
-    shape: Tuple[int, int],
-    b,
+    indices: np.ndarray,
+    shape: tuple[int, int],
+):
+    return api.sparse.coo_matrix(
+        (
+            api.cupy.asarray(data),
+            (
+                api.cupy.asarray(indices[0], dtype=api.cupy.int32),
+                api.cupy.asarray(indices[1], dtype=api.cupy.int32),
+            ),
+        ),
+        shape=shape,
+    ).tocsr()
+
+
+def _solve_host(
+    data,
+    rhs,
+    indices: np.ndarray,
+    shape: tuple[int, int],
+    matrix_type: MatrixType,
+) -> np.ndarray:
+    require_square(shape, "cudss")
+    api = _require_nvmath()
+    matrix = _gpu_matrix(api, data, indices, shape)
+    rhs_array = np.asarray(rhs)
+    if rhs_array.ndim == 2:
+        rhs_array = np.asfortranarray(rhs_array)
+    try:
+        solution = api.direct_solver(
+            matrix,
+            api.cupy.asarray(rhs_array),
+            options=_matrix_type_option(api, matrix_type),
+        )
+        return api.cupy.asnumpy(api.cupy.asarray(solution))
+    except Exception as error:
+        raise BackendExecutionError(f"cudss solve failed: {error}") from error
+
+
+def _solve(
+    data: jax.Array,
+    indices: np.ndarray,
+    shape: tuple[int, int],
+    b: jax.Array,
+    matrix_type: MatrixType,
+) -> jax.Array:
+    result = CallbackResult(b.shape, np.dtype(jnp.result_type(data.dtype, b.dtype)))
+
+    def host(data_host, rhs_host):
+        return result.normalize(
+            _solve_host(data_host, rhs_host, indices, shape, matrix_type)
+        )
+
+    return jax.pure_callback(host, result.descriptor, data, b)
+
+
+def solve(
+    data: jax.Array,
+    indices: np.ndarray,
+    shape: tuple[int, int],
+    b: jax.Array,
     *,
     method: str = "lu",
-):
-    if method != "lu":
-        raise ValueError(f"cuDSS backend only supports method='lu', got {method!r}")
-    return _solve_common(data, row, col, shape, b, "general")
+) -> jax.Array:
+    require_method(method, ("lu",), "cudss")
+    return _solve(data, indices, shape, b, MatrixType.GENERAL)
 
 
 def cholesky_solve(
     data: jax.Array,
     indices: np.ndarray,
-    shape: Tuple[int, int],
+    shape: tuple[int, int],
     b: jax.Array,
 ) -> jax.Array:
-    return _solve_common(data, indices[0], indices[1], shape, b, "spd")
+    return _solve(data, indices, shape, b, MatrixType.SPD)
 
 
 def logdet(
     data: jax.Array,
     indices: np.ndarray,
-    shape: Tuple[int, int],
+    shape: tuple[int, int],
 ) -> jax.Array:
-    # Delegate to CHOLMOD — we already need to pull values to host for a
-    # factor; there is no cheap GPU path through nvmath for log-det.
     from .cholmod_backend import logdet as cpu_logdet
 
     return cpu_logdet(data, indices, shape)
 
 
-def build_factor(data: np.ndarray, indices: np.ndarray, shape):
-    """Factor-once API using nvmath's direct_solver.
+def cholesky_solve_and_logdet(
+    data: jax.Array,
+    indices: np.ndarray,
+    shape: tuple[int, int],
+    b: jax.Array,
+) -> tuple[jax.Array, jax.Array]:
+    return cholesky_solve(data, indices, shape, b), logdet(data, indices, shape)
 
-    ``nvmath.sparse.advanced.direct_solver`` does not yet expose a
-    factor-reuse handle; we cache the CSR buffers on device and build a
-    fresh factor per call. The host-side callback model pays for a
-    cupy memcopy per solve. For the fast path use CHOLMOD (CPU) or the
-    FFI handler (see :mod:`cudss_ffi_backend`).
-    """
+
+def build_factor(
+    data: np.ndarray,
+    indices: np.ndarray,
+    shape: tuple[int, int],
+):
     from sparsejax.ops.cholesky import CholeskyFactor
-    import cupy as cp
-    import cupyx.scipy.sparse as cusp
 
-    direct_solver, DirectSolverMatrixType = _require_nvmath()
+    require_square(shape, "cudss")
+    api = _require_nvmath()
+    data_array = np.asarray(data)
+    matrix = _gpu_matrix(api, data_array, indices, shape)
+    options = _matrix_type_option(api, MatrixType.SPD)
 
-    data_np = np.asarray(data)
-    data_gpu = cp.asarray(data_np)
-    row_gpu = cp.asarray(indices[0], dtype=cp.int32)
-    col_gpu = cp.asarray(indices[1], dtype=cp.int32)
-    A_gpu = cusp.coo_matrix((data_gpu, (row_gpu, col_gpu)), shape=shape).tocsr()
-    options = {"sparse_system_type": DirectSolverMatrixType.SPD}
+    def solve_rhs(b):
+        try:
+            solution = api.direct_solver(
+                matrix,
+                api.cupy.asarray(np.asarray(b)),
+                options=options,
+            )
+            return jnp.asarray(api.cupy.asnumpy(api.cupy.asarray(solution)))
+        except Exception as error:
+            raise BackendExecutionError(
+                f"cudss factor solve failed: {error}"
+            ) from error
 
-    def _solve(b):
-        b_np = np.asarray(b)
-        b_gpu = cp.asarray(b_np)
-        x_gpu = direct_solver(A_gpu, b_gpu, options=options)
-        if not isinstance(x_gpu, cp.ndarray):
-            x_gpu = cp.asarray(x_gpu)
-        return jnp.asarray(cp.asnumpy(x_gpu))
-
-    # logdet via CPU factor for simplicity
     from .cholmod_backend import build_factor as cpu_build_factor
 
     try:
-        cpu_factor = cpu_build_factor(data_np, indices, shape)
-        ld = cpu_factor.logdet
-    except Exception:
-        ld = None
-    return CholeskyFactor(solve_fn=_solve, logdet_val=ld)
+        determinant = cpu_build_factor(data_array, indices, shape).logdet
+    except (BackendUnavailableError, ImportError) as error:
+        _LOGGER.info("cudss factor logdet is unavailable: %s", error)
+        determinant = None
+    return CholeskyFactor(solve_fn=solve_rhs, logdet_val=determinant)
 
 
 def spspmm(
     a_data,
     a_row,
     a_col,
-    a_shape: Tuple[int, int],
+    a_shape: tuple[int, int],
     b_data,
     b_row,
     b_col,
-    b_shape: Tuple[int, int],
-) -> Tuple[np.ndarray, np.ndarray, np.ndarray, Tuple[int, int]]:
-    """SpGEMM via cupy (cuSPARSE). Shape-dependent output, so not
-    jit-compatible; called directly from the ops layer."""
+    b_shape: tuple[int, int],
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, tuple[int, int]]:
+    api = _require_nvmath()
+    a_indices = np.stack([a_row, a_col])
+    b_indices = np.stack([b_row, b_col])
     try:
-        import cupy as cp
-        import cupyx.scipy.sparse as cusp
-    except ImportError as e:  # pragma: no cover
-        raise RuntimeError("cuDSS spspmm requires cupy.") from e
-
-    A = cusp.coo_matrix(
-        (
-            cp.asarray(np.asarray(a_data)),
-            (cp.asarray(a_row, dtype=cp.int32), cp.asarray(a_col, dtype=cp.int32)),
-        ),
-        shape=a_shape,
-    ).tocsr()
-    B = cusp.coo_matrix(
-        (
-            cp.asarray(np.asarray(b_data)),
-            (cp.asarray(b_row, dtype=cp.int32), cp.asarray(b_col, dtype=cp.int32)),
-        ),
-        shape=b_shape,
-    ).tocsr()
-    C = (A @ B).tocoo()
-    return (
-        cp.asnumpy(C.data),
-        cp.asnumpy(C.row).astype(np.int32, copy=False),
-        cp.asnumpy(C.col).astype(np.int32, copy=False),
-        (a_shape[0], b_shape[1]),
-    )
+        left = _gpu_matrix(api, np.asarray(a_data), a_indices, a_shape)
+        right = _gpu_matrix(api, np.asarray(b_data), b_indices, b_shape)
+        result = (left @ right).tocoo()
+        return (
+            api.cupy.asnumpy(result.data),
+            api.cupy.asnumpy(result.row).astype(np.int32, copy=False),
+            api.cupy.asnumpy(result.col).astype(np.int32, copy=False),
+            (a_shape[0], b_shape[1]),
+        )
+    except Exception as error:
+        raise BackendExecutionError(
+            f"cudss sparse multiplication failed: {error}"
+        ) from error

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Tuple
 import weakref
 
@@ -9,15 +10,13 @@ import numpy as np
 from sparsejax.sparse import SparseMatrix, SparseStructure
 
 
+@dataclass(frozen=True, slots=True)
 class _UnionCacheEntry:
-    __slots__ = ("structure", "a_to_c", "b_to_c", "a_ref", "b_ref")
-
-    def __init__(self, structure, a_to_c, b_to_c, a_ref, b_ref):
-        self.structure = structure
-        self.a_to_c = a_to_c
-        self.b_to_c = b_to_c
-        self.a_ref = a_ref
-        self.b_ref = b_ref
+    structure: SparseStructure
+    a_to_c: np.ndarray
+    b_to_c: np.ndarray
+    a_ref: weakref.ReferenceType | None
+    b_ref: weakref.ReferenceType | None
 
 
 _UNION_CACHE: dict[tuple[int, int, tuple[int, int]], _UnionCacheEntry] = {}
