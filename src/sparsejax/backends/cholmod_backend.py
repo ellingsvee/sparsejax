@@ -290,12 +290,7 @@ def selected_inverse_entries_takahashi(
     indices: np.ndarray,
     shape: tuple[int, int],
 ) -> jax.Array:
-    """Selected inverse values aligned with ``indices`` via CHOLMOD + Rust.
-
-    Returns ``A^{-1}[row[k], col[k]]`` for each input COO entry. This is used
-    as an opt-in logdet VJP path to avoid solving against all unique sparse
-    columns.
-    """
+    """Selected inverse values aligned with ``indices`` via CHOLMOD + Rust."""
     out_dtype = data.dtype
     out_shape = (indices.shape[1],)
     row = np.asarray(indices[0], dtype=np.int64)

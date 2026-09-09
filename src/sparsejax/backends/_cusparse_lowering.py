@@ -216,7 +216,7 @@ dispatch.simple_impl(csr_matvec_p)
 
 def _csr_matvec_gpu_lowering(ctx, data, indices, indptr, x, *, shape, transpose):
     rows, cols = shape
-    data_aval, _, _, x_aval = ctx.avals_in
+    data_aval, _, _, _ = ctx.avals_in
     if not _supported_dtype(data_aval.dtype):
         return mlir.lower_fun(_csr_matvec_jax_impl, multiple_results=False)(
             ctx, data, indices, indptr, x, shape=shape, transpose=transpose

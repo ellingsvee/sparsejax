@@ -891,6 +891,7 @@ dependencies = [
     { name = "numpy" },
     { name = "ruff" },
     { name = "scipy" },
+    { name = "stiles" },
     { name = "ty" },
 ]
 
@@ -922,7 +923,7 @@ requires-dist = [
     { name = "jax", extras = ["cuda13"], marker = "extra == 'cuda'", specifier = ">=0.7" },
     { name = "maturin", marker = "extra == 'rust'", specifier = ">=1.13,<2.0" },
     { name = "numpy" },
-    { name = "nvidia-cudss-cu13", marker = "extra == 'cuda'" },
+    { name = "nvidia-cudss-cu13", marker = "extra == 'cuda'", specifier = ">=0.7,<0.8" },
     { name = "nvmath-python", extras = ["cu13"], marker = "extra == 'cuda'" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8" },
     { name = "rich", marker = "extra == 'bench'" },
@@ -930,9 +931,23 @@ requires-dist = [
     { name = "ruff", specifier = ">=0.15.12" },
     { name = "scikit-sparse", marker = "extra == 'cholmod'" },
     { name = "scipy" },
+    { name = "stiles", specifier = ">=2026.9.4" },
     { name = "ty", specifier = ">=0.0.32" },
 ]
 provides-extras = ["cholmod", "cuda", "dev", "bench", "rust"]
+
+[[package]]
+name = "stiles"
+version = "2026.9.4"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy" },
+    { name = "scipy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/e3/72/cb8de70a9ec352821f9241e83ebc9258e58b803e06eb1a85732c594151d2/stiles-2026.9.4.tar.gz", hash = "sha256:afce1dcb5dc8e2fbafdb51fb5aebbf223fb584d2e38a19c0f1977349ac1ea6f1", size = 17994, upload-time = "2026-09-04T16:08:31.732Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/f2/61/c140a88c5195115a39035c7eb19e3ab127b161ebe63aa4552790cff701b4/stiles-2026.9.4-py3-none-any.whl", hash = "sha256:b346d29100fd304aaeee61d928b639bdc3e7a2e78ea23a88df5bc03f14b881bd", size = 17911, upload-time = "2026-09-04T16:08:30.403Z" },
+]
 
 [[package]]
 name = "ty"

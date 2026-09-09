@@ -7,7 +7,14 @@ authors = [
   { name = "Elling Svee", email = "86355496+ellingsvee@users.noreply.github.com" },
 ]
 requires-python = ">=3.11"
-dependencies = ["jax>=0.7", "numpy", "ruff>=0.15.12", "scipy", "ty>=0.0.32"]
+dependencies = [
+    "jax>=0.7",
+    "numpy",
+    "ruff>=0.15.12",
+    "scipy",
+    "stiles>=2026.9.4",
+    "ty>=0.0.32",
+]
 
 [project.optional-dependencies]
 cholmod = ["scikit-sparse"]
