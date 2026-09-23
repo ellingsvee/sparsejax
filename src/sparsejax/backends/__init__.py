@@ -122,14 +122,17 @@ def require_backend(name: str) -> BackendName:
 def select_backend(device_kind: str, *, spd: bool = False) -> BackendName:
     candidates: tuple[BackendName, ...]
     if device_kind == "gpu":
-        cpu_fallbacks: tuple[BackendName, ...] = (
-            ("cholmod_takahashi", "cholmod", "stiles", "scipy")
-            if spd
-            else ("scipy",)
+        if is_available("cudss_ffi"):
+            return "cudss_ffi"
+        status = backend_status("cudss_ffi")
+        detail = f" ({status.reason})" if status.reason else ""
+        raise BackendUnavailableError(
+            "automatic GPU backend selection requires 'cudss_ffi'"
+            f"{detail}. Build sparsejax from source with the cuda extra. "
+            "To explicitly use the slower callback backend, pass backend='cudss'."
         )
-        candidates = ("cudss_ffi", "cudss", *cpu_fallbacks)
     elif spd:
-        candidates = ("cholmod_takahashi", "cholmod", "stiles", "scipy")
+        candidates = ("stiles", "cholmod_takahashi", "cholmod", "scipy")
     else:
         candidates = ("scipy",)
 

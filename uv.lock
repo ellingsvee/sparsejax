@@ -921,8 +921,8 @@ stiles = [
 [package.metadata]
 requires-dist = [
     { name = "cupy-cuda13x", marker = "extra == 'cuda'" },
-    { name = "jax", specifier = ">=0.7" },
-    { name = "jax", extras = ["cuda13"], marker = "extra == 'cuda'", specifier = ">=0.7" },
+    { name = "jax", specifier = ">=0.10" },
+    { name = "jax", extras = ["cuda13"], marker = "extra == 'cuda'", specifier = ">=0.10" },
     { name = "maturin", marker = "extra == 'rust'", specifier = ">=1.13,<2.0" },
     { name = "numpy" },
     { name = "nvidia-cudss-cu13", marker = "extra == 'cuda'", specifier = ">=0.7,<0.8" },

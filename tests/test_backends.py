@@ -11,6 +11,7 @@ from sparsejax.backends import (
     cholmod_backend,
     cudss_backend,
     cudss_ffi_backend,
+    select_backend,
     scipy_backend,
     stiles_backend,
 )
@@ -121,6 +122,21 @@ def test_cudss_ffi_preparation_uses_upper_triangle_for_spd():
 
     np.testing.assert_array_equal(prepared.data, [1.0, 2.0, 3.0])
     np.testing.assert_array_equal(prepared.row_ptr, [0, 2, 3])
+
+
+def test_gpu_auto_selection_requires_cudss_ffi(monkeypatch):
+    monkeypatch.setattr(
+        "sparsejax.backends.backend_status",
+        lambda name: SimpleNamespace(
+            available=False, reason="native extension missing"
+        ),
+    )
+
+    with pytest.raises(
+        RuntimeError,
+        match="automatic GPU backend selection requires 'cudss_ffi'.*backend='cudss'",
+    ):
+        select_backend("gpu")
 
 
 def test_cusparse_lowering_promotes_mixed_value_dtypes():
