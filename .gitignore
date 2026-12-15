@@ -16,3 +16,6 @@ src/sparsejax/rust_backend*.so
 
 # Rust-lockfile
 Cargo.lock
+
+# Related to the preffered coding style. Useful during AI-assisted refactoring.
+CODING_STYLE.md
