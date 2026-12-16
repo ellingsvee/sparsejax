@@ -90,7 +90,10 @@ std::shared_ptr<Symbolic> Analyze(const int64_t* indptr, const int64_t* indices,
     for (int64_t j = symbolic->super[k]; j < symbolic->super[k + 1]; ++j) {
       symbolic->col_to_super[j] = k;
     }
-    symbolic->max_rows = std::max(symbolic->max_rows, symbolic->pi[k + 1] - symbolic->pi[k]);
+    const int64_t ncols = symbolic->super[k + 1] - symbolic->super[k];
+    const int64_t noff = symbolic->pi[k + 1] - symbolic->pi[k] - ncols;
+    symbolic->max_panel = std::max(symbolic->max_panel, noff * ncols);
+    symbolic->max_update = std::max(symbolic->max_update, noff * noff);
   }
   std::vector<int64_t> inverse(n);
   for (int64_t k = 0; k < n; ++k) inverse[symbolic->perm[k]] = k;
@@ -118,17 +121,17 @@ std::shared_ptr<Symbolic> Analyze(const int64_t* indptr, const int64_t* indices,
 
 bool Factorize(const Symbolic& symbolic, const double* values, double* lx) {
   cholmod_common* common = ThreadCommon();
-  cholmod_factor* factor = cholmod_l_copy_factor(symbolic.factor, common);
+  cholmod_factor view = *symbolic.factor;
+  view.x = lx;
+  view.xtype = CHOLMOD_REAL;
+  view.dtype = CHOLMOD_DOUBLE;
+  view.is_ll = 1;
+  view.minor = 0;
   cholmod_sparse a = LowerView(symbolic, values);
-  cholmod_l_factorize(&a, factor, common);
-  const bool ok = common->status == CHOLMOD_OK && factor->is_super && factor->x != nullptr &&
-                  factor->minor == static_cast<size_t>(symbolic.n);
-  if (ok) {
-    std::memcpy(lx, factor->x, sizeof(double) * symbolic.xsize);
-  } else {
-    std::fill(lx, lx + symbolic.xsize, std::numeric_limits<double>::quiet_NaN());
-  }
-  cholmod_l_free_factor(&factor, common);
+  cholmod_l_factorize(&a, &view, common);
+  const bool ok = common->status == CHOLMOD_OK && view.x == lx &&
+                  view.minor == static_cast<size_t>(symbolic.n);
+  if (!ok) std::fill(lx, lx + symbolic.xsize, std::numeric_limits<double>::quiet_NaN());
   common->status = CHOLMOD_OK;
   return ok;
 }

@@ -25,6 +25,7 @@ if(NOT CHOLMOD_FOUND OR NOT SuiteSparse_config_FOUND)
   return()
 endif()
 find_package(BLAS REQUIRED)
+find_package(LAPACK REQUIRED)
 
 set(SPARSEJAX_SOURCES
   csrc/module.cc
@@ -35,7 +36,7 @@ set(SPARSEJAX_SOURCES
 nanobind_add_module(_native NB_STATIC ${SPARSEJAX_SOURCES})
 target_include_directories(_native PRIVATE csrc ${XLA_FFI_INCLUDE_DIR})
 target_link_libraries(_native PRIVATE SuiteSparse::CHOLMOD SuiteSparse::SuiteSparseConfig
-                      BLAS::BLAS)
+                      LAPACK::LAPACK BLAS::BLAS)
 
 if(NOT CMAKE_CUDA_COMPILER AND EXISTS /usr/local/cuda/bin/nvcc)
   set(CMAKE_CUDA_COMPILER /usr/local/cuda/bin/nvcc)

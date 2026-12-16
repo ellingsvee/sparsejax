@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -56,23 +57,55 @@ inline bool IsFloating(ffi::DataType dtype) {
   return dtype == ffi::DataType::F32 || dtype == ffi::DataType::F64;
 }
 
-inline void ToDouble(const ffi::AnyBuffer& buffer, int64_t offset, int64_t count, double* out) {
-  if (buffer.element_type() == ffi::DataType::F64) {
-    const double* src = buffer.typed_data<double>() + offset;
-    std::copy(src, src + count, out);
-  } else {
-    const float* src = buffer.typed_data<float>() + offset;
-    for (int64_t i = 0; i < count; ++i) out[i] = static_cast<double>(src[i]);
-  }
+inline std::unique_ptr<double[]> Uninitialized(int64_t count) {
+  return std::unique_ptr<double[]>(new double[static_cast<size_t>(std::max<int64_t>(count, 1))]);
 }
 
-inline void FromDouble(const double* src, int64_t offset, int64_t count, ffi::AnyBuffer& buffer) {
-  if (buffer.element_type() == ffi::DataType::F64) {
-    std::copy(src, src + count, buffer.typed_data<double>() + offset);
-  } else {
-    float* dst = buffer.typed_data<float>() + offset;
-    for (int64_t i = 0; i < count; ++i) dst[i] = static_cast<float>(src[i]);
+class ReadDoubles {
+ public:
+  ReadDoubles(ffi::DataType dtype, const void* base, int64_t offset, int64_t count) {
+    if (dtype == ffi::DataType::F64) {
+      data_ = static_cast<const double*>(base) + offset;
+      return;
+    }
+    copy_ = Uninitialized(count);
+    const float* src = static_cast<const float*>(base) + offset;
+    std::copy(src, src + count, copy_.get());
+    data_ = copy_.get();
   }
-}
+  ReadDoubles(const ffi::AnyBuffer& buffer, int64_t offset, int64_t count)
+      : ReadDoubles(buffer.element_type(), buffer.untyped_data(), offset, count) {}
+  const double* data() const { return data_; }
+
+ private:
+  std::unique_ptr<double[]> copy_;
+  const double* data_ = nullptr;
+};
+
+class WriteDoubles {
+ public:
+  WriteDoubles(ffi::DataType dtype, void* base, int64_t offset, int64_t count)
+      : count_(count) {
+    if (dtype == ffi::DataType::F64) {
+      data_ = static_cast<double*>(base) + offset;
+      return;
+    }
+    target_ = static_cast<float*>(base) + offset;
+    copy_ = Uninitialized(count);
+    data_ = copy_.get();
+  }
+  WriteDoubles(ffi::AnyBuffer& buffer, int64_t offset, int64_t count)
+      : WriteDoubles(buffer.element_type(), buffer.untyped_data(), offset, count) {}
+  double* data() { return data_; }
+  void Commit() {
+    if (target_ != nullptr) std::copy(data_, data_ + count_, target_);
+  }
+
+ private:
+  int64_t count_;
+  std::unique_ptr<double[]> copy_;
+  float* target_ = nullptr;
+  double* data_ = nullptr;
+};
 
 }  // namespace sparsejax

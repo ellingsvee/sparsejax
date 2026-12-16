@@ -38,7 +38,8 @@ struct Symbolic {
   const int64_t* perm = nullptr;
   std::vector<int64_t> col_to_super;
   std::vector<int64_t> entry_index;
-  int64_t max_rows = 0;
+  int64_t max_panel = 0;
+  int64_t max_update = 0;
 
   ~Symbolic();
 };
@@ -55,6 +56,7 @@ void Solve(const Symbolic& symbolic, const double* lx, const double* rhs, int64_
 
 double Logdet(const Symbolic& symbolic, const double* lx);
 
-void SelectedInverse(const Symbolic& symbolic, const double* lx, double* sigma_entries);
+bool SelectedInverse(const Symbolic& symbolic, const double* lx, double* sigma,
+                     double* sigma_entries);
 
 }  // namespace sparsejax

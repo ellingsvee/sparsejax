@@ -443,32 +443,20 @@ ffi::Error SelinvImpl(cudaStream_t stream, ffi::AnyBuffer values, ffi::Result<ff
   if (!IsFloating(values.element_type()) || values.dimensions().back() != sym.nnz) {
     return ffi::Error::InvalidArgument("values must be floating with shape (..., nnz)");
   }
-  const bool f64 = values.element_type() == ffi::DataType::F64;
   const int64_t batch = BatchSize(values, 1);
   const size_t bytes = values.size_bytes();
   std::vector<char> host(bytes);
   SJ_CUDA(cudaMemcpyAsync(host.data(), values.untyped_data(), bytes, cudaMemcpyDeviceToHost,
                           stream));
   SJ_CUDA(cudaStreamSynchronize(stream));
-  std::vector<double> a(sym.nnz);
-  std::vector<double> lx(sym.xsize);
-  std::vector<double> entries(sym.nnz);
+  const ffi::DataType dtype = values.element_type();
+  auto lx = Uninitialized(sym.xsize);
   for (int64_t b = 0; b < batch; ++b) {
-    for (int64_t p = 0; p < sym.nnz; ++p) {
-      const int64_t q = b * sym.nnz + p;
-      a[p] = f64 ? reinterpret_cast<const double*>(host.data())[q]
-                 : static_cast<double>(reinterpret_cast<const float*>(host.data())[q]);
-    }
-    Factorize(sym, a.data(), lx.data());
-    SelectedInverse(sym, lx.data(), entries.data());
-    for (int64_t p = 0; p < sym.nnz; ++p) {
-      const int64_t q = b * sym.nnz + p;
-      if (f64) {
-        reinterpret_cast<double*>(host.data())[q] = entries[p];
-      } else {
-        reinterpret_cast<float*>(host.data())[q] = static_cast<float>(entries[p]);
-      }
-    }
+    ReadDoubles a(dtype, host.data(), b * sym.nnz, sym.nnz);
+    Factorize(sym, a.data(), lx.get());
+    WriteDoubles entries(dtype, host.data(), b * sym.nnz, sym.nnz);
+    SelectedInverse(sym, lx.get(), lx.get(), entries.data());
+    entries.Commit();
   }
   SJ_CUDA(cudaMemcpyAsync(sigma->untyped_data(), host.data(), bytes, cudaMemcpyHostToDevice,
                           stream));
