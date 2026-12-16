@@ -34,12 +34,15 @@ nb::dict CpuTargets() {
 nb::dict GpuTargets() {
   nb::dict out;
 #ifdef SPARSEJAX_CUDA
-  nb::dict factor;
-  factor["instantiate"] = Capsule(sparsejax::CudssFactorInstantiate);
-  factor["execute"] = Capsule(sparsejax::CudssFactor);
-  out["sj_cudss_factor"] = factor;
-  out["sj_cudss_solve"] = Capsule(sparsejax::CudssSolve);
-  out["sj_cudss_logdet"] = Capsule(sparsejax::CudssLogdet);
+  auto staged = [](auto* execute) {
+    nb::dict stages;
+    stages["instantiate"] = Capsule(sparsejax::CudssInstantiate);
+    stages["execute"] = Capsule(execute);
+    return stages;
+  };
+  out["sj_cudss_factor"] = staged(sparsejax::CudssFactor);
+  out["sj_cudss_solve"] = staged(sparsejax::CudssSolve);
+  out["sj_cudss_logdet"] = staged(sparsejax::CudssLogdet);
   out["sj_cudss_selinv"] = Capsule(sparsejax::CudssSelinv);
 #endif
   return out;

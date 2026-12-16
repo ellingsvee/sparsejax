@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import itertools
 import threading
 import weakref
 from dataclasses import dataclass
@@ -21,7 +20,6 @@ _LOCK = threading.Lock()
 _SYMBOLICS: weakref.WeakKeyDictionary[Pattern, dict[int, Symbolic]] = (
     weakref.WeakKeyDictionary()
 )
-_SLOTS = itertools.count(1)
 
 SPD = 1
 GENERAL = 0
@@ -101,10 +99,6 @@ def symbolic(pattern: Pattern, ordering: int = -1) -> Symbolic:
         return _SYMBOLICS[pattern].setdefault(ordering, result)
 
 
-def next_slot() -> int:
-    return next(_SLOTS)
-
-
 def _struct(shape: tuple[int, ...], dtype) -> jax.ShapeDtypeStruct:
     return jax.ShapeDtypeStruct(shape, dtype)
 
@@ -162,18 +156,14 @@ class CudssConfig:
 
 
 def cudss_factor(
-    indptr: jax.Array,
-    indices: jax.Array,
-    values: jax.Array,
-    slot: int,
-    config: CudssConfig,
+    indptr: jax.Array, indices: jax.Array, values: jax.Array, config: CudssConfig
 ) -> jax.Array:
     register()
-    out = _struct(values.shape[:-1] + (1,), jnp.int32)
+    out = _struct(values.shape[:-1] + (2,), jnp.int32)
     call = jax.ffi.ffi_call(
         "sj_cudss_factor", out, vmap_method="broadcast_all", has_side_effect=True
     )
-    return call(indptr, indices, values, slot=np.int64(slot), **config.attrs())
+    return call(indptr, indices, values, **config.attrs())
 
 
 def cudss_solve(
@@ -182,7 +172,6 @@ def cudss_solve(
     values: jax.Array,
     token: jax.Array,
     b: jax.Array,
-    slot: int,
     config: CudssConfig,
 ) -> jax.Array:
     register()
@@ -194,23 +183,23 @@ def cudss_solve(
         input_layouts=[None, None, None, None, layout],
         output_layouts=layout,
     )
-    return call(
-        indptr,
-        indices,
-        values,
-        token,
-        b,
-        slot=np.int64(slot),
-        matrix_type=np.int64(config.matrix_type),
-    )
+    return call(indptr, indices, values, token, b, **config.attrs())
 
 
-def cudss_logdet(token: jax.Array, dtype, slot: int, config: CudssConfig) -> jax.Array:
+def cudss_logdet(
+    indptr: jax.Array,
+    indices: jax.Array,
+    values: jax.Array,
+    token: jax.Array,
+    config: CudssConfig,
+) -> jax.Array:
     register()
     call = jax.ffi.ffi_call(
-        "sj_cudss_logdet", _struct(token.shape[:-1], dtype), vmap_method="broadcast_all"
+        "sj_cudss_logdet",
+        _struct(values.shape[:-1], values.dtype),
+        vmap_method="broadcast_all",
     )
-    return call(token, slot=np.int64(slot), matrix_type=np.int64(config.matrix_type))
+    return call(indptr, indices, values, token, **config.attrs())
 
 
 def cudss_selinv(values: jax.Array, sym: Symbolic) -> jax.Array:

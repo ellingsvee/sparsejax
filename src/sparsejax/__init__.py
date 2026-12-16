@@ -7,6 +7,15 @@ from sparsejax.interop import (
     to_bcoo,
     to_scipy,
 )
+from sparsejax import linalg
+from sparsejax.linalg import (
+    Factor,
+    SolverOptions,
+    factor,
+    logdet,
+    selected_inverse,
+    solve,
+)
 from sparsejax.matrix import SparseMatrix
 from sparsejax.ops import (
     add,
@@ -22,7 +31,9 @@ from sparsejax.ops import (
 from sparsejax.pattern import Pattern
 
 __all__ = [
+    "Factor",
     "Pattern",
+    "SolverOptions",
     "SparseMatrix",
     "add",
     "assemble",
@@ -30,15 +41,20 @@ __all__ = [
     "diag",
     "diagonal",
     "eye",
+    "factor",
     "from_asdex",
     "from_bcoo",
     "from_coo",
     "from_dense",
     "from_scipy",
+    "linalg",
+    "logdet",
     "matmul",
     "pattern_values",
     "scale_cols",
     "scale_rows",
+    "selected_inverse",
+    "solve",
     "spspmm",
     "symmetrize",
     "to_bcoo",

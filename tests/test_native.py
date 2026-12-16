@@ -110,12 +110,9 @@ def _cudss_program(m, config: native.CudssConfig):
     sym = native.symbolic(m.pattern)
 
     def run(values, b):
-        slot = native.next_slot()
-        token = native.cudss_factor(indptr, indices, values[..., upper], slot, config)
-        x = native.cudss_solve(
-            indptr, indices, values[..., upper], token, b, slot, config
-        )
-        logdet = native.cudss_logdet(token, values.dtype, slot, config)
+        token = native.cudss_factor(indptr, indices, values[..., upper], config)
+        x = native.cudss_solve(indptr, indices, values[..., upper], token, b, config)
+        logdet = native.cudss_logdet(indptr, indices, values[..., upper], token, config)
         return x, logdet, native.cudss_selinv(values, sym)
 
     return jax.jit(run)
@@ -169,9 +166,9 @@ def test_cudss_refactorizes_inside_scan() -> None:
     values = jnp.asarray(m.values)
 
     def body(total, t):
-        slot = native.next_slot()
-        token = native.cudss_factor(indptr, indices, t * values[upper], slot, config)
-        return total + native.cudss_logdet(token, values.dtype, slot, config), None
+        token = native.cudss_factor(indptr, indices, t * values[upper], config)
+        logdet = native.cudss_logdet(indptr, indices, t * values[upper], token, config)
+        return total + logdet, None
 
     scales = jnp.arange(1.0, 5.0)
     total, _ = jax.jit(lambda: jax.lax.scan(body, 0.0, scales))()
@@ -179,3 +176,24 @@ def test_cudss_refactorizes_inside_scan() -> None:
     np.testing.assert_allclose(total, expected, rtol=1e-10)
     jax.clear_caches()
     gc.collect()
+
+
+@gpu
+def test_cudss_stale_token_refactorizes() -> None:
+    a = laplacian_2d(8)
+    m = as_matrix(a)
+    _, logdet, _ = _reference(a)
+    config = native.CudssConfig()
+    upper = m.pattern.upper_positions
+    pattern = m.pattern.select(upper)
+    indptr = jnp.asarray(pattern.indptr, jnp.int32)
+    indices = jnp.asarray(pattern.indices, jnp.int32)
+    values = jnp.asarray(m.values)[upper]
+    factor = jax.jit(lambda v: native.cudss_factor(indptr, indices, v, config))
+    measure = jax.jit(lambda v, t: native.cudss_logdet(indptr, indices, v, t, config))
+    first = factor(values)
+    second = factor(2 * values)
+    np.testing.assert_allclose(measure(values, first), logdet, rtol=1e-10)
+    np.testing.assert_allclose(
+        measure(2 * values, second), logdet + a.shape[0] * np.log(2), rtol=1e-10
+    )
