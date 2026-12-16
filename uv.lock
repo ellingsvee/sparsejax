@@ -218,6 +218,9 @@ cublas = [
     { name = "nvidia-cublas", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
     { name = "nvidia-cuda-nvrtc", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
 ]
+nvrtc = [
+    { name = "nvidia-cuda-nvrtc", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
+]
 
 [[package]]
 name = "cycler"
@@ -921,15 +924,17 @@ wheels = [
 
 [[package]]
 name = "nvidia-cudss-cu13"
-version = "0.7.1.6"
+version = "1.0.0.35"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "cuda-toolkit", extra = ["cublas"] },
+    { name = "cuda-toolkit", extra = ["cublas", "nvrtc"] },
+    { name = "nvidia-cublas" },
+    { name = "nvidia-cuda-nvrtc" },
 ]
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/cb/9d/720e6f8f71de8f421e5ce030691d00d4373fc0ccd96fa57c18b072e01009/nvidia_cudss_cu13-0.7.1.6-py3-none-manylinux_2_17_aarch64.whl", hash = "sha256:6fbc8cf61f0ec66d2d7bffad63605f914cae032412b8881ccdc7e89f29088f6d", size = 64870097, upload-time = "2025-11-04T21:43:37.383Z" },
-    { url = "https://files.pythonhosted.org/packages/aa/03/57a30eaa0449ee329a8a7bb9611696ccde6b6d96d614371dcc3496635eff/nvidia_cudss_cu13-0.7.1.6-py3-none-manylinux_2_17_x86_64.whl", hash = "sha256:ec5d5a53789d282da8bdfac4743e01908589da79844ec9355518465d0615a801", size = 64990578, upload-time = "2025-11-04T21:45:51.147Z" },
-    { url = "https://files.pythonhosted.org/packages/1c/ba/e87736dd80df0d7b0b092e5fb2012c2bb38c8588a1fd4690c2a1bf7d591c/nvidia_cudss_cu13-0.7.1.6-py3-none-win_amd64.whl", hash = "sha256:df502c3efef8dc5c79efc6c821bc974311588db79b525b1218b129389edccd51", size = 71882436, upload-time = "2025-11-04T21:35:45.736Z" },
+    { url = "https://files.pythonhosted.org/packages/06/50/65fcfc534c3ea528fefd3bdc7baf5203024995e6589c8315da426e084a62/nvidia_cudss_cu13-1.0.0.35-py3-none-manylinux_2_17_aarch64.whl", hash = "sha256:52defc5d5de4075a557bdeebd656eb0d4ce745441ea4fbcdc4e23535b83bbfcc", size = 160875236, upload-time = "2026-10-22T02:06:02.026Z" },
+    { url = "https://files.pythonhosted.org/packages/80/b9/cc0002d9a3ceaece702ecd38c3583282d1280f8fcdc1aa1480ee13fbd542/nvidia_cudss_cu13-1.0.0.35-py3-none-manylinux_2_17_x86_64.whl", hash = "sha256:eabe9dbbc0181b73d2cd36685a0bdfd9f088e8aa11b975519a4553e972240a15", size = 161032426, upload-time = "2026-10-22T02:05:30.391Z" },
+    { url = "https://files.pythonhosted.org/packages/7e/f5/920be3fcf02fdaaa34cf9842f8c59a82efedfe63b19ebc235456f9aa3d1e/nvidia_cudss_cu13-1.0.0.35-py3-none-win_amd64.whl", hash = "sha256:32a3b13b0b7b1840ef7978d4aada3227848940c5e1bd900deb65836ad448fb98", size = 159428643, upload-time = "2026-10-22T02:06:34.41Z" },
 ]
 
 [[package]]
@@ -1316,7 +1321,7 @@ requires-dist = [
     { name = "jax", specifier = ">=0.10" },
     { name = "jax", extras = ["cuda13"], marker = "extra == 'cuda'", specifier = ">=0.10" },
     { name = "numpy" },
-    { name = "nvidia-cudss-cu13", marker = "extra == 'cuda'", specifier = ">=0.7" },
+    { name = "nvidia-cudss-cu13", marker = "extra == 'cuda'", specifier = ">=1.0,<2" },
     { name = "scipy" },
 ]
 provides-extras = ["cuda", "asdex"]
