@@ -1,21 +1,10 @@
-#
-torch-sla
-
-# Python-generated files
 __pycache__/
 *.py[oc]
 build/
 dist/
 wheels/
 *.egg-info
-target/
-src/sparsejax/rust_backend*.so
-
-# Virtual environments
 .venv
-
-# Rust-lockfile
-Cargo.lock
-
-# Related to the preffered coding style. Useful during AI-assisted refactoring.
+results/
 CODING_STYLE.md
+src/sparsejax/*.so
