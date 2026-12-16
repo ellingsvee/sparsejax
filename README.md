@@ -45,7 +45,7 @@ jax.jit(jax.grad(loss))(a.values)
 - On the GPU, a `Factor` names a cuDSS factorization that lives with the compiled program. If that factorization has since been overwritten, the method refactorizes, so results are always for the factor's own values.
 - On the GPU, the selected inverse (and therefore the `logdet` gradient) is computed on the host with CHOLMOD.
 - XLA preallocates 75% of GPU memory, and cuDSS allocates its own. For large problems, lower `XLA_PYTHON_CLIENT_MEM_FRACTION`.
-- Only symmetric positive definite matrices are supported for now. A supernodal LDL^T for symmetric indefinite systems is planned; it will give differentiable `log|det|` and inertia.
+- Only symmetric positive definite matrices are supported for now.
 
 ## Examples
 
