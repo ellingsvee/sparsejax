@@ -1,43 +1,66 @@
-from .dense_mode import dense_mode, is_dense_mode
-from .sparse import SparseMatrix, SparseStructure
-from .ops import (
-    spmv,
-    spdmm,
-    spspmm,
-    spadd,
-    spsolve,
-    cholesky_solve,
-    cholesky_solve_and_logdet,
-    cholesky_factor,
-    CholeskyFactor,
-    logdet,
-    eye,
-    diag,
-    spdiagmm,
-    symmetrize,
+from sparsejax.construct import assemble, bmat, diag, eye, from_coo, from_dense
+from sparsejax.interop import (
+    from_asdex,
+    from_bcoo,
+    from_scipy,
+    pattern_values,
+    to_bcoo,
+    to_scipy,
 )
-from . import backends
+from sparsejax import linalg
+from sparsejax.linalg import (
+    Factor,
+    SolverOptions,
+    factor,
+    logdet,
+    selected_inverse,
+    solve,
+)
+from sparsejax.matrix import SparseMatrix
+from sparsejax.ops import (
+    add,
+    diagonal,
+    matmul,
+    scale_cols,
+    scale_rows,
+    spspmm,
+    symmetrize,
+    tril,
+    triu,
+)
+from sparsejax.pattern import Pattern
 
 __all__ = [
+    "Factor",
+    "Pattern",
+    "SolverOptions",
     "SparseMatrix",
-    "SparseStructure",
-    "dense_mode",
-    "is_dense_mode",
-    "spmv",
-    "spdmm",
-    "spspmm",
-    "spadd",
-    "spsolve",
-    "cholesky_solve",
-    "cholesky_solve_and_logdet",
-    "cholesky_factor",
-    "CholeskyFactor",
-    "logdet",
-    "eye",
+    "add",
+    "assemble",
+    "bmat",
     "diag",
-    "spdiagmm",
+    "diagonal",
+    "eye",
+    "factor",
+    "from_asdex",
+    "from_bcoo",
+    "from_coo",
+    "from_dense",
+    "from_scipy",
+    "linalg",
+    "logdet",
+    "matmul",
+    "pattern_values",
+    "scale_cols",
+    "scale_rows",
+    "selected_inverse",
+    "solve",
+    "spspmm",
     "symmetrize",
-    "backends",
+    "to_bcoo",
+    "to_scipy",
+    "tril",
+    "triu",
 ]
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

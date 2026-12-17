@@ -1,108 +1,65 @@
 # sparsejax
 
-Sparse operations for JAX, with CPU and GPU backends. Operations support automatic differentiation, subject to sparse-VJP restrictions, and JIT compilation. Sparse construction, arithmetic, and matrix-vector multiplication do not use the solver backends below. The backend choice applies to solves, factorizations, and log-determinants.
+Differentiable sparse linear algebra for JAX with static sparsity patterns. Sparse Cholesky runs on CHOLMOD on the CPU and on cuDSS on the GPU. Every operation works under `jit`, `vmap`, `grad` and `scan`. It is built for latent Gaussian models such as SPDE/GMRF likelihoods and Laplace approximations.
 
+## Install
 
-## Choosing a backend
+SuiteSparse must be installed on the system:
 
-| Backend | Device and execution | Best use | Limitations |
-| --- | --- | --- | --- |
-| `stiles` | CPU host callback | Preferred CPU backend for SPD solves and log-determinants, especially when values change but the sparsity pattern stays fixed. It reuses symbolic analysis and uses a selected inverse for log-determinant gradients. | SPD only (as`spsolve` requires `spd=True`). |
-| `cholmod_takahashi` | CPU host callback | SPD problems where log-determinant gradients matter. Combines CHOLMOD with a Rust Takahashi selected inverse. | SPD only. Requires both CHOLMOD and the locally built Rust extension. |
-| `cholmod` | CPU host callback | General-purpose CPU Cholesky solves and log-determinants for SPD matrices. | SPD only. Log-determinant gradients require solves for inverse columns and can be expensive. |
-| `scipy` | CPU host callback | Portable baseline and non-SPD solves. Supports `method="lu"` and `method="cg"`. | Usually slower than specialized backends. Log-determinants require a positive determinant, and their gradients can be expensive. |
-| `cudss_ffi` | GPU-native XLA FFI | Preferred GPU backend. Supports general solves, SPD solves, and log-determinants without host callbacks. | Must be built from source against a compatible JAX/CUDA stack. Log-determinant gradients require inverse-column solves and can be expensive. |
-| `cudss` | GPU through a CPU host callback | Compatibility path when the native FFI extension cannot be used. | Transfers through the host, Log-determinants run through CPU CHOLMOD and therefore require the `cholmod` extra. |
-
-Numerical factorizations should be shared whenever the matrix is unchanged, including in JIT-compiled code. `cholesky_solve_and_logdet` computes both outputs from one factorization, and passing a matrix of right-hand sides solves all columns together. Both approaches work with `jax.jit`. For eager workflows, `cholesky_factor` exposes a factor that can be called repeatedly, although that opaque factor object cannot itself be created inside a JIT-compiled function. If matrix values change, the numerical factorization must be updated. `matrix.structure.with_data(new_data)` preserves the sparsity pattern so supported backends can still reuse symbolic analysis.
-
-Automatic backend selection for GPU solves and log-determinants requires `cudss_ffi`. sparsejax does not silently fall back to the callback or CPU backends. You can still request the compatibility path explicitly with `backend="cudss"`.
-
-## Installation
-
-Install the baseline package by cloning the repository and using `uv` to install it into your current environment
-
-```bash
-git clone git@github.com:ellingsvee/sparsejax.git
-cd sparsejax
-uv sync
+```
+sudo apt install libsuitesparse-dev        # or: conda install -c conda-forge suitesparse
+uv sync                                     # CPU only
+uv sync --extra cuda                        # with the cuDSS GPU backend
 ```
 
-Optional CPU backends are available as extras:
+CHOLMOD and the selected inverse use the system BLAS. Install an optimized one (for example `sudo apt install libopenblas-dev`) rather than the reference BLAS.
 
-```bash
-uv sync --extra "cholmod"
-uv sync --extra "stiles"
+## Usage
+
+```python
+import jax, jax.numpy as jnp
+import sparsejax as sj
+
+a = sj.from_scipy(q_scipy)             # or sj.from_coo / sj.from_dense / sj.bmat / sj.from_asdex
+f = sj.factor(a)                       # Cholesky of (A + A^T) / 2
+x = f.solve(b)
+ld = f.logdet()
+var = f.diag_inverse()                 # marginal variances via the selected inverse
+
+loss = lambda v: sj.logdet(a.with_values(v)) + b @ sj.solve(a.with_values(v), b)
+jax.jit(jax.grad(loss))(a.values)
 ```
 
-Note that having installed sparsejax locally, you can also use it in other projects by adding it. Using `uv` this is done by
-```bash
-uv add ./path/to/sparsejax --extra cuda # add any extras you need
+- `Pattern` is a static, content-hashed CSR structure. Equal patterns are shared, so they do not retrace and reuse one symbolic analysis.
+- `SparseMatrix` is a pytree of `values` (traced, shape `(..., nnz)`) on a `Pattern` (static). It supports `+`, scalar `*`, `@`, `.T` and `todense()`.
+- `sj.factor(A)` returns a `Factor` pytree. `solve`, `logdet`, `selected_inverse` and `diag_inverse` share one factorization within a trace.
+- Gradients:
+  - `solve` uses `lax.custom_linear_solve`, so derivatives of any order work in forward and reverse mode.
+  - The gradient of `logdet` is the selected inverse, which is exact and computed with a supernodal C++ algorithm.
+- The platform follows the input device, `jax.default_device`, or `SolverOptions(platform=...)`.
+- `SolverOptions` also selects the CHOLMOD ordering and cuDSS algorithms.
+- Interop: `from_scipy`/`to_scipy`, `from_bcoo`/`to_bcoo`, and `from_asdex` for sparse Hessians detected by asdex.
+
+## Notes
+
+- On the GPU, a `Factor` names a cuDSS factorization that lives with the compiled program. If that factorization has since been overwritten, the method refactorizes, so results are always for the factor's own values.
+- On the GPU, the selected inverse (and therefore the `logdet` gradient) is computed on the host with CHOLMOD.
+- XLA preallocates 75% of GPU memory, and cuDSS allocates its own. For large problems, lower `XLA_PYTHON_CLIENT_MEM_FRACTION`.
+- Only symmetric positive definite matrices are supported for now.
+
+## Examples
+
 ```
-
-### Rust backend for `cholmod_takahashi`
-
-The optional Rust backend computes the log-determinant gradient from CHOLMOD's Cholesky factor using the Takahashi selected-inverse recurrence instead of solving against all sparse columns. It is selected with `backend="cholmod_takahashi"`.
-
-This backend needs both the `cholmod` extra (which installs `scikit-sparse`), and the `rust` extra. The rust code is built with `maturin`:
-
-```bash
-# Install the required backends
-uv sync --extra cholmod --extra rust
-
-# Build the Rust extension
-uv run maturin develop --release
-```
-
-Verify that the extension is available with:
-
-```bash
-uv run python -c "import sparsejax.rust_backend; print('ok')"
-```
-
-### GPU and `cudss_ffi`
-
-The native `cudss_ffi` extension must be built from source. It requires Linux, a CUDA 13 toolkit with `nvcc`, a compatible NVIDIA driver, and a working C++ compiler. From a sparsejax clone, build the extension with:
-
-```bash
-uv sync --extra cuda
-uv build
-```
-
-The build locates cuDSS from the `nvidia-cudss-cu13` package installed by the `cuda` extra. If it is installed elsewhere, pass its root explicitly:
-
-```bash
-CMAKE_ARGS="-DSPARSEJAX_CUDSS_ROOT=/path/to/cudss" uv sync --extra cuda
-```
-
-Verify both the GPU installation and the native FFI handler with:
-
-```bash
-uv run python -c "import jax; from sparsejax import backends; print(jax.devices('gpu')); print(backends.backend_status('cudss_ffi'))"
-```
-
-The backend status must report `available=True`. To ensure an application never falls back, pass `backend="cudss_ffi"` to solves and log-determinant operations.
-
-If the status is unavailable after changing JAX or the CUDA build dependencies, force `uv` to rebuild the extension
-
-```bash
-uv sync --extra cuda --reinstall-package sparsejax
-```
-
-## Quickstart example
-
-[`examples/quickstart.py`](examples/quickstart.py) demonstrates sparse construction and arithmetic, matrix-vector multiplication, solving, log-determinants, automatic differentiation, JIT compilation, device placement, and backend selection.
-
-Run it on the CPU with automatic backend selection:
-
-```bash
 uv run python examples/quickstart.py
+uv run python -m examples.spde_likelihood.main [--device cpu|gpu]
+uv run --extra asdex python -m examples.laplace_asdex.main
+uv run python -m examples.benchmarks.main
 ```
 
-Run it on a GPU with the required backend
+Figures are written as PDF to `results/` next to each example.
 
-```bash
-uv run python examples/quickstart.py --device gpu --backend cudss_ffi
+## Tests
+
 ```
-
-Use `--backend scipy`, `cholmod`, `cholmod_takahashi`, `stiles`, or `cudss` to request another installed backend explicitly.
+uv run --extra cuda --extra asdex pytest
+```

@@ -1,40 +1,29 @@
 [project]
 name = "sparsejax"
-version = "0.1.0"
-description = "Add your description here"
+version = "0.2.0"
+description = "Differentiable sparse linear algebra with static sparsity patterns for JAX on CPU (CHOLMOD) and GPU (cuDSS)."
 readme = "README.md"
 authors = [
   { name = "Elling Svee", email = "86355496+ellingsvee@users.noreply.github.com" },
 ]
+license = "MIT"
 requires-python = ">=3.11"
-dependencies = [
-    "jax>=0.10",
-    "numpy",
-    "ruff>=0.15.12",
-    "scipy",
-    "ty>=0.0.32",
-]
+dependencies = ["jax>=0.10", "numpy", "scipy"]
 
 [project.optional-dependencies]
-cholmod = ["scikit-sparse"]
-cuda = [
-  "jax[cuda13]>=0.10",
-  "nvidia-cudss-cu13>=0.7,<0.8",
-  "cupy-cuda13x",
-  "nvmath-python[cu13]",
-]
-dev = ["pytest>=8", "rich"]
-bench = ["rich"]
-rust = ["maturin>=1.13,<2.0"]
-stiles = ["stiles>=2026.9.4"]
+cuda = ["jax[cuda13]>=0.10", "nvidia-cudss-cu13>=1.0,<2"]
+asdex = ["asdex"]
 
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.15", "ty>=0.0.32", "rich", "matplotlib"]
 
 [build-system]
 requires = [
   "scikit-build-core>=0.10",
   "nanobind>=2.0",
   "jax==0.10.0",
-  "nvidia-cudss-cu13>=0.7,<0.8; platform_system == 'Linux'",
+  "jaxlib==0.10.0",
+  "nvidia-cudss-cu13>=1.0,<2; platform_system == 'Linux'",
   "nvidia-cuda-runtime; platform_system == 'Linux'",
 ]
 build-backend = "scikit_build_core.build"
@@ -42,17 +31,10 @@ build-backend = "scikit_build_core.build"
 [tool.scikit-build]
 minimum-version = "build-system.requires"
 wheel.packages = ["src/sparsejax"]
-cmake.args = []
+build-dir = "build/{wheel_tag}"
 
-[tool.scikit-build.cmake.define]
+[tool.pytest.ini_options]
+testpaths = ["tests"]
 
-
-[tool.maturin]
-module-name = "sparsejax.rust_backend"
-python-packages = ["sparsejax"]
-python-source = "src"
-manifest-path = "Cargo.toml"
-
-[tool.ruff.lint.per-file-ignores]
-"tests/*.py" = ["E402"]
-"examples/*.py" = ["E402"]
+[tool.uv]
+cache-keys = [{ file = "pyproject.toml" }, { file = "CMakeLists.txt" }, { file = "csrc/**/*" }]
